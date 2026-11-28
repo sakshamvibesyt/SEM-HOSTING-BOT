@@ -785,7 +785,7 @@ def start_telegram_bot(flask_app) -> None:
         application.add_handler(CommandHandler("files", files_cmd))
         application.add_handler(CommandHandler("getfile", getfile_cmd))
         application.add_handler(CallbackQueryHandler(callback_handler))
-        application.add_handler(MessageHandler(filters.Sticker | filters.ANIMATION, set_start_media_handler))
+        application.add_handler(MessageHandler(filters.Sticker.ALL | filters.ANIMATION, set_start_media_handler))
         application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auth_text_handler))
         application.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 

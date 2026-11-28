@@ -154,8 +154,11 @@ def restore_if_needed(data_dir: str) -> bool:
 def _delete_existing_snapshots(bucket: GridFSBucket) -> None:
     """Remove legacy full snapshots so their uploaded files stop consuming quota."""
     removed = 0
-    for item in bucket.find({}, projection={"_id": 1}):
-        bucket.delete(item["_id"])
+    # GridFSBucket.find() returns GridOut objects and does not accept a
+    # PyMongo collection projection argument. Collect IDs first, then delete.
+    snapshot_ids = [item._id for item in bucket.find({})]
+    for file_id in snapshot_ids:
+        bucket.delete(file_id)
         removed += 1
     if removed:
         log.info("Removed %s old full/legacy hosting snapshots", removed)
