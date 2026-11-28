@@ -744,18 +744,30 @@ async def force_join_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def start_telegram_bot(flask_app) -> None:
-    """Start polling in a daemon thread when TELEGRAM_BOT_TOKEN is configured."""
-    token = (os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("BOT_TOKEN") or "").strip()
-    if not token:
-        log.info("TELEGRAM_BOT_TOKEN not set; Telegram control bot disabled")
-        return
-    global _APP
-    if _APP is not None:
-        return
-    db.init_telegram_tables()
+    """Start and supervise Telegram polling without blocking the web panel.
 
-    async def runner():
+    The web app and Telegram bot intentionally stay in the same Gunicorn
+    process because the hosting manager keeps process state in memory.
+    Telegram startup failures are retried in this daemon thread and never
+    prevent Flask/Gunicorn from serving the website.
+    """
+    token = (
+        os.environ.get("TELEGRAM_BOT_TOKEN")
+        or os.environ.get("BOT_TOKEN")
+        or ""
+    ).strip()
+    if not token:
+        log.warning("[TELEGRAM] TELEGRAM_BOT_TOKEN is missing; bot polling is disabled")
+        return
+
+    global _APP
+    if _APP is not None and _APP.is_alive():
+        log.warning("[TELEGRAM] Polling supervisor is already running; duplicate start skipped")
+        return
+
+    async def build_application():
         application = Application.builder().token(token).build()
+
         application.add_handler(TypeHandler(Update, force_join_gate), group=-1)
         application.add_handler(CommandHandler("start", start_cmd))
         application.add_handler(CommandHandler("help", help_cmd))
@@ -776,23 +788,88 @@ def start_telegram_bot(flask_app) -> None:
         application.add_handler(MessageHandler(filters.Sticker | filters.ANIMATION, set_start_media_handler))
         application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auth_text_handler))
         application.add_handler(MessageHandler(filters.Document.ALL, document_handler))
-        await application.initialize()
-        await application.start()
-        await application.updater.start_polling(drop_pending_updates=True)
+
+        async def telegram_error_handler(update, context):
+            log.error(
+                "[TELEGRAM] Update handler error: %s",
+                context.error,
+                exc_info=(type(context.error), context.error, context.error.__traceback__)
+                if context.error else None,
+            )
+
+        application.add_error_handler(telegram_error_handler)
+        return application
+
+    async def polling_session():
+        application = await build_application()
+        initialized = False
+        started = False
+        polling = False
         try:
+            await application.initialize()
+            initialized = True
+
+            # Validate the token and confirm which bot account is connecting.
+            me = await application.bot.get_me()
+            log.warning("[TELEGRAM] Authenticated as @%s (id=%s)", me.username, me.id)
+
+            await application.start()
+            started = True
+            await application.updater.start_polling(
+                drop_pending_updates=True,
+                bootstrap_retries=3,
+                read_timeout=30,
+                write_timeout=30,
+                connect_timeout=20,
+                pool_timeout=20,
+            )
+            polling = True
+            log.warning("[TELEGRAM] BOT ONLINE — polling started successfully")
+
+            # Keep this session alive until an exception or process shutdown.
             await asyncio.Event().wait()
         finally:
-            await application.updater.stop()
-            await application.stop()
-            await application.shutdown()
+            if polling and application.updater:
+                try:
+                    await application.updater.stop()
+                except Exception:
+                    log.exception("[TELEGRAM] Error while stopping polling")
+            if started:
+                try:
+                    await application.stop()
+                except Exception:
+                    log.exception("[TELEGRAM] Error while stopping application")
+            if initialized:
+                try:
+                    await application.shutdown()
+                except Exception:
+                    log.exception("[TELEGRAM] Error while shutting down application")
 
-    def thread_main():
+    def supervisor():
+        retry_seconds = max(5, int(os.environ.get("TELEGRAM_RETRY_SECONDS", "15")))
+        attempt = 0
+        # Keep Flask's application context available to handlers that use it.
         with flask_app.app_context():
-            try:
-                asyncio.run(runner())
-            except Exception:
-                log.exception("Telegram bot stopped")
+            while True:
+                attempt += 1
+                try:
+                    # SQLite setup belongs to the supervised thread: a DB issue
+                    # must not abort Gunicorn's web-panel startup.
+                    db.init_telegram_tables()
+                    log.warning("[TELEGRAM] Starting polling session (attempt %s)", attempt)
+                    asyncio.run(polling_session())
+                    log.warning("[TELEGRAM] Polling session ended; restarting")
+                except Exception as exc:
+                    log.exception("[TELEGRAM] Startup/runtime failure: %s", exc)
 
-    thread = threading.Thread(target=thread_main, name="gxhost-telegram", daemon=True)
-    thread.start()
+                log.warning("[TELEGRAM] Retrying in %s seconds", retry_seconds)
+                threading.Event().wait(retry_seconds)
+
+    thread = threading.Thread(
+        target=supervisor,
+        name="dramax-telegram-supervisor",
+        daemon=True,
+    )
     _APP = thread
+    thread.start()
+    log.warning("[TELEGRAM] Supervisor thread launched; web panel remains independent")
