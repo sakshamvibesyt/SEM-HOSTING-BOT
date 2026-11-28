@@ -115,40 +115,113 @@ def _extract_accounts_from_archive(archive_path: str, target_path: str) -> bool:
         return _accounts_only_copy(db_path, target_path)
 
 
+def _restore_from_account_collection(data_dir: str) -> bool:
+    """Fallback: restore user records from the panel_accounts collection."""
+    uri, db_name = _settings()
+    if not uri:
+        return False
+    client = MongoClient(uri, serverSelectionTimeoutMS=10000, connectTimeoutMS=10000)
+    try:
+        client.admin.command("ping")
+        collection = client[db_name]["panel_accounts"]
+        docs = list(collection.find({}, {"_id": 0}))
+        valid = []
+        for doc in docs:
+            username = str(doc.get("username") or "").strip()
+            password_hash = doc.get("password_hash")
+            if not username or not password_hash:
+                continue
+            valid.append((
+                doc.get("id"), username, str(password_hash),
+                str(doc.get("role") or "user"), int(bool(doc.get("is_banned", 0))),
+                int(bool(doc.get("is_admin", 0))),
+                str(doc.get("created_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+            ))
+        if not valid:
+            return False
+
+        db_path = os.path.join(data_dir, "panel.db")
+        temp_path = db_path + ".restore-tmp"
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        con = sqlite3.connect(temp_path)
+        try:
+            con.execute(_USERS_SCHEMA)
+            for wanted_id, username, password_hash, role, banned, admin, created in valid:
+                if wanted_id is not None:
+                    try:
+                        con.execute(
+                            "INSERT INTO users (id, username, password_hash, role, is_banned, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (int(wanted_id), username, password_hash, role, banned, admin, created),
+                        )
+                        continue
+                    except sqlite3.IntegrityError:
+                        pass
+                con.execute(
+                    "INSERT INTO users (username, password_hash, role, is_banned, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (username, password_hash, role, banned, admin, created),
+                )
+            con.commit()
+        finally:
+            con.close()
+        os.replace(temp_path, db_path)
+        log.info("Restored %s account(s) from MongoDB panel_accounts collection", len(valid))
+        return True
+    finally:
+        client.close()
+
+
 def restore_if_needed(data_dir: str) -> bool:
-    """Restore accounts only when the local SQLite database is absent."""
+    """Restore accounts from the newest readable snapshot or account collection."""
     os.makedirs(data_dir, exist_ok=True)
     db_path = os.path.join(data_dir, "panel.db")
     if os.path.isfile(db_path) and os.path.getsize(db_path) > 0:
         return False
+
     uri, _ = _settings()
     if not uri:
         log.warning("MongoDB account backup is not configured; set MONGODB_URI")
         return False
+
+    failures = []
     try:
         bucket = _get_bucket()
-        latest = _latest_file(bucket)
-        if latest is None:
-            log.info("No MongoDB account backup exists yet")
-            return False
-        with tempfile.TemporaryDirectory(prefix="gx-restore-") as temp:
-            archive_path = os.path.join(temp, "latest.tar.gz")
-            accounts_path = os.path.join(temp, "accounts.db")
-            with open(archive_path, "wb") as out:
-                bucket.download_to_stream(latest._id, out)
-            if not _extract_accounts_from_archive(archive_path, accounts_path):
-                raise RuntimeError("The latest backup does not contain a readable users table")
-            os.replace(accounts_path, db_path)
-        log.info("Restored account records only from MongoDB snapshot %s", latest._id)
-        return True
+        if bucket is not None:
+            # A newest backup can be damaged or from an older format. Try several
+            # recent snapshots instead of failing on the first unreadable file.
+            snapshots = bucket.find({}).sort("uploadDate", DESCENDING).limit(50)
+            for snapshot in snapshots:
+                try:
+                    with tempfile.TemporaryDirectory(prefix="gx-restore-") as temp:
+                        archive_path = os.path.join(temp, "snapshot.tar.gz")
+                        accounts_path = os.path.join(temp, "accounts.db")
+                        with open(archive_path, "wb") as out:
+                            bucket.download_to_stream(snapshot._id, out)
+                        if not _extract_accounts_from_archive(archive_path, accounts_path):
+                            raise RuntimeError("snapshot has no readable users table")
+                        os.replace(accounts_path, db_path)
+                    log.info("Restored account records from MongoDB snapshot %s", snapshot._id)
+                    return True
+                except Exception as exc:
+                    failures.append(f"snapshot {snapshot._id}: {type(exc).__name__}: {exc}")
+                    log.warning("Skipping unreadable MongoDB snapshot %s: %s", snapshot._id, exc)
     except Exception as exc:
-        if not os.path.exists(db_path):
-            raise RuntimeError(
-                "MongoDB account restore failed and no local panel.db exists; "
-                "refusing to start with empty accounts"
-            ) from exc
-        log.exception("MongoDB account restore failed; keeping local data: %s", exc)
-        return False
+        failures.append(f"GridFS: {type(exc).__name__}: {exc}")
+        log.exception("Could not read MongoDB GridFS account backups")
+
+    try:
+        if _restore_from_account_collection(data_dir):
+            return True
+    except Exception as exc:
+        failures.append(f"panel_accounts: {type(exc).__name__}: {exc}")
+        log.exception("Could not restore accounts from MongoDB panel_accounts collection")
+
+    detail = " | ".join(failures) if failures else "No readable account backup or panel_accounts records were found"
+    log.error("Account recovery did not find a usable backup: %s", detail)
+    raise RuntimeError(
+        "MongoDB account restore failed and no local panel.db exists. "
+        "Check the preceding log lines for the exact MongoDB/backup error. " + detail
+    )
 
 
 def _delete_existing_snapshots(bucket: GridFSBucket) -> None:

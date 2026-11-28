@@ -140,7 +140,7 @@ def _write(sql: str, params: Iterable[Any] = ()) -> int:
 # bot records are intentionally never sent to MongoDB.
 def _mongo_config():
     uri = (os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URL") or "").strip()
-    name = (os.environ.get("MONGODB_DATABASE") or "dramax_accounts").strip()
+    name = (os.environ.get("MONGODB_DATABASE") or "gx_hosting").strip()
     return uri, name
 
 
