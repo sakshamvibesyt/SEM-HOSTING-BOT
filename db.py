@@ -461,3 +461,12 @@ def get_user_by_telegram_chat(chat_id: int) -> sqlite3.Row | None:
 
 def unlink_telegram_chat(chat_id: int) -> None:
     _write("DELETE FROM telegram_links WHERE chat_id = ?", (chat_id,))
+
+
+def list_telegram_chat_ids() -> list[int]:
+    """Return private Telegram chats linked to active panel accounts."""
+    rows = _q(
+        "SELECT t.chat_id FROM telegram_links t "
+        "JOIN users u ON u.id = t.user_id WHERE u.is_banned = 0 ORDER BY t.linked_at ASC"
+    )
+    return [int(row["chat_id"]) for row in rows]

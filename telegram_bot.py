@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import threading
+from urllib.parse import urlparse
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -264,17 +265,6 @@ async def _run_start_sequence(update: Update, context: ContextTypes.DEFAULT_TYPE
         await animation.delete()
     except Exception:
         pass
-    # Owner-configured start media: only one type is stored at a time.
-    media_kind = db.get_setting("start_media_kind", "")
-    media_id = db.get_setting("start_media_id", "")
-    if media_id and media_kind in ("sticker", "gif"):
-        try:
-            if media_kind == "sticker":
-                await chat.send_sticker(sticker=media_id)
-            else:
-                await chat.send_animation(animation=media_id)
-        except Exception:
-            log.exception("Configured start media could not be sent")
     await _send_welcome(update, context)
 
 
@@ -295,49 +285,171 @@ def _is_owner(update: Update) -> bool:
     return str(user.id) == OWNER_ID or user.username == OWNER_USERNAME
 
 
-async def _set_media_command(update: Update, context: ContextTypes.DEFAULT_TYPE, kind: str):
+
+# --------------------------------------------------------------- Broadcast
+_BROADCAST_CONTENT_TYPES = ("text", "photo", "video", "animation", "document", "audio", "voice", "video_note")
+
+
+def _broadcast_keyboard(buttons):
+    if not buttons:
+        return None
+    return InlineKeyboardMarkup([[InlineKeyboardButton(label, url=url)] for label, url in buttons])
+
+
+def _valid_button_url(value: str) -> bool:
+    try:
+        parsed = urlparse(value.strip())
+        return parsed.scheme in ("https", "http") and bool(parsed.netloc)
+    except Exception:
+        return False
+
+
+async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _is_owner(update):
         await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
         return
-    context.user_data["await_start_media"] = kind
-    label = "sticker" if kind == "sticker" else "GIF animation"
+    context.user_data["broadcast_draft"] = {"stage": "content", "buttons": []}
     await update.effective_message.reply_text(
-        f"✦ Send the {label} now. It will replace the currently active start media.\n\n"
-        "Only one start media item can be active at a time."
+        "📣 *DRΛMA BROADCAST*\n\n"
+        "Ab apna message ya media bhejo. Text, photo, video, GIF, document, audio aur voice supported hain.\n\n"
+        "Content ke baad buttons add kar sakte ho. Cancel karne ke liye /cancel.",
+        parse_mode="Markdown",
     )
 
 
-async def setsticker_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await _set_media_command(update, context, "sticker")
-
-
-async def setgif_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await _set_media_command(update, context, "gif")
-
-
-async def set_start_media_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    kind = context.user_data.get("await_start_media")
-    if not kind:
-        return
+async def _capture_broadcast_content(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    draft = context.user_data.get("broadcast_draft")
+    if not draft or draft.get("stage") != "content":
+        return False
     if not _is_owner(update):
-        context.user_data.pop("await_start_media", None)
-        return
+        context.user_data.pop("broadcast_draft", None)
+        return False
     message = update.effective_message
-    if kind == "sticker" and message.sticker:
-        media_id = message.sticker.file_id
-    elif kind == "gif" and message.animation:
-        media_id = message.animation.file_id
-    else:
-        await message.reply_text("⚠️ Media type mismatch. Use /setsticker for a sticker or /setgif for an animated GIF.")
-        return
-    db.set_setting("start_media_kind", kind)
-    db.set_setting("start_media_id", media_id)
-    # Persist the setting promptly to the configured MongoDB snapshot store.
-    backup.request_backup()
-    context.user_data.pop("await_start_media", None)
+    if not message:
+        return True
+    if message.text and message.text.startswith("/"):
+        return False
+    draft["chat_id"] = update.effective_chat.id
+    draft["message_id"] = message.message_id
+    draft["stage"] = "buttons"
     await message.reply_text(
-        "✅ Start sticker saved. Previous GIF removed." if kind == "sticker"
-        else "✅ Start GIF saved. Previous sticker removed."
+        "✅ Content received.\n\n"
+        "Ab har button ke liye ek message bhejo is format mein:\n"
+        "`Button name | https://example.com`\n\n"
+        "Har button alag row mein hoga. Buttons nahi chahiye to /skip, "
+        "aur button setup complete ho to /done bhejo.",
+        parse_mode="Markdown",
+    )
+    return True
+
+
+async def broadcast_media_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await _capture_broadcast_content(update, context)
+
+
+async def broadcast_text_or_auth_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    draft = context.user_data.get("broadcast_draft")
+    if draft and draft.get("stage") == "content":
+        if await _capture_broadcast_content(update, context):
+            return
+    if draft and draft.get("stage") == "buttons":
+        if not _is_owner(update):
+            return
+        value = (update.effective_message.text or "").strip()
+        if "|" not in value:
+            await update.effective_message.reply_text("⚠️ Format: `Button name | https://example.com`", parse_mode="Markdown")
+            return
+        label, url = [part.strip() for part in value.split("|", 1)]
+        if not label or len(label) > 64 or not _valid_button_url(url):
+            await update.effective_message.reply_text("⚠️ Button name 1–64 characters ka rakho aur valid http/https URL do.")
+            return
+        if len(draft["buttons"]) >= 8:
+            await update.effective_message.reply_text("Maximum 8 buttons allowed.")
+            return
+        draft["buttons"].append((label, url))
+        await update.effective_message.reply_text(f"✅ Button added ({len(draft['buttons'])}/8). Aur add karo ya /done bhejo.")
+        return
+    await auth_text_handler(update, context)
+
+
+async def broadcast_done_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    draft = context.user_data.get("broadcast_draft")
+    if not _is_owner(update) or not draft or draft.get("stage") != "buttons":
+        await update.effective_message.reply_text("No broadcast draft is waiting for buttons.")
+        return
+    draft["stage"] = "confirm"
+    keyboard = _broadcast_keyboard(draft["buttons"])
+    try:
+        await context.bot.copy_message(
+            chat_id=update.effective_chat.id, from_chat_id=draft["chat_id"],
+            message_id=draft["message_id"], reply_markup=keyboard,
+        )
+    except Exception:
+        log.exception("Broadcast preview failed")
+        draft["stage"] = "buttons"
+        await update.effective_message.reply_text("❌ Preview nahi ban paya. /done dobara try karo.")
+        return
+    await update.effective_message.reply_text(
+        "Preview upar hai. Kya ise linked users ko bhejna hai?",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("🚀 SEND BROADCAST", callback_data="broadcast:confirm"),
+            InlineKeyboardButton("✖ CANCEL", callback_data="broadcast:cancel"),
+        ]]),
+    )
+
+
+async def broadcast_skip_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    draft = context.user_data.get("broadcast_draft")
+    if not _is_owner(update) or not draft or draft.get("stage") != "buttons":
+        await update.effective_message.reply_text("No broadcast draft is waiting for buttons.")
+        return
+    draft["buttons"] = []
+    await broadcast_done_cmd(update, context)
+
+
+async def broadcast_cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not _is_owner(update):
+        return
+    context.user_data.pop("broadcast_draft", None)
+    await update.effective_message.reply_text("Broadcast cancelled.")
+
+
+async def _execute_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    draft = context.user_data.get("broadcast_draft")
+    if not draft or draft.get("stage") != "confirm":
+        await update.effective_message.reply_text("Broadcast draft expired. Use /broadcast again.")
+        return
+    recipients = db.list_telegram_chat_ids()
+    source_chat = int(draft["chat_id"])
+    recipients = [chat_id for chat_id in recipients if int(chat_id) != source_chat]
+    if not recipients:
+        context.user_data.pop("broadcast_draft", None)
+        await update.effective_message.reply_text("No linked users found for broadcast.")
+        return
+    keyboard = _broadcast_keyboard(draft["buttons"])
+    status = await update.effective_message.reply_text(f"📡 Broadcast starting…\nRecipients: {len(recipients)}")
+    sent = failed = 0
+    for index, chat_id in enumerate(recipients, 1):
+        try:
+            await context.bot.copy_message(
+                chat_id=int(chat_id), from_chat_id=source_chat,
+                message_id=int(draft["message_id"]), reply_markup=keyboard,
+            )
+            sent += 1
+        except Exception as exc:
+            failed += 1
+            log.info("Broadcast delivery failed for chat %s: %s", chat_id, exc)
+        if index % 25 == 0:
+            try:
+                await status.edit_text(f"📡 Broadcast running…\nProgress: {index}/{len(recipients)}\nSent: {sent} · Failed: {failed}")
+            except Exception:
+                pass
+        await asyncio.sleep(0.06)
+    context.user_data.pop("broadcast_draft", None)
+    await status.edit_text(
+        "✅ *BROADCAST COMPLETED*\n\n"
+        f"Total: {len(recipients)}\nSent: {sent}\nFailed: {failed}",
+        parse_mode="Markdown",
     )
 
 
@@ -350,7 +462,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🌐 /pannel — Open the hosting panel\n"
         "📊 /status BOT_ID — Check bot status\n"
         "📜 /logs BOT_ID — View bot logs\n\n"
-        "Owner tools: /setsticker and /setgif\n"
+        "Owner tools: /broadcast — send an announcement\n"
         "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
     )
 
@@ -381,6 +493,17 @@ async def _ask_username(query, context, mode: str):
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data or ""
+    if data in ("broadcast:confirm", "broadcast:cancel"):
+        if not _is_owner(update):
+            await query.answer("Not authorized", show_alert=True)
+            return
+        await query.answer()
+        if data == "broadcast:cancel":
+            context.user_data.pop("broadcast_draft", None)
+            await query.message.reply_text("Broadcast cancelled.")
+        else:
+            await _execute_broadcast(update, context)
+        return
     if data == "force:check":
         if await _is_subscribed(update, context):
             await query.answer("Access verified ✓")
@@ -577,6 +700,8 @@ async def upload_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _capture_broadcast_content(update, context):
+        return
     user = _linked(update)
     doc = update.effective_message.document
     if not user:
@@ -744,35 +869,24 @@ async def force_join_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def start_telegram_bot(flask_app) -> None:
-    """Start and supervise Telegram polling without blocking the web panel.
-
-    The web app and Telegram bot intentionally stay in the same Gunicorn
-    process because the hosting manager keeps process state in memory.
-    Telegram startup failures are retried in this daemon thread and never
-    prevent Flask/Gunicorn from serving the website.
-    """
-    token = (
-        os.environ.get("TELEGRAM_BOT_TOKEN")
-        or os.environ.get("BOT_TOKEN")
-        or ""
-    ).strip()
+    """Run Telegram polling in a supervised daemon thread."""
+    token = (os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("BOT_TOKEN") or "").strip()
     if not token:
-        log.warning("[TELEGRAM] TELEGRAM_BOT_TOKEN is missing; bot polling is disabled")
+        log.info("[TELEGRAM] TELEGRAM_BOT_TOKEN not set; Telegram bot disabled")
         return
-
     global _APP
     if _APP is not None and _APP.is_alive():
-        log.warning("[TELEGRAM] Polling supervisor is already running; duplicate start skipped")
         return
 
-    async def build_application():
+    async def polling_session():
         application = Application.builder().token(token).build()
-
         application.add_handler(TypeHandler(Update, force_join_gate), group=-1)
         application.add_handler(CommandHandler("start", start_cmd))
         application.add_handler(CommandHandler("help", help_cmd))
-        application.add_handler(CommandHandler("setsticker", setsticker_cmd))
-        application.add_handler(CommandHandler("setgif", setgif_cmd))
+        application.add_handler(CommandHandler("broadcast", broadcast_cmd))
+        application.add_handler(CommandHandler("done", broadcast_done_cmd))
+        application.add_handler(CommandHandler("skip", broadcast_skip_cmd))
+        application.add_handler(CommandHandler("cancel", broadcast_cancel_cmd))
         application.add_handler(CommandHandler("pannel", pannel_cmd))
         application.add_handler(CommandHandler("panel", pannel_cmd))
         application.add_handler(CommandHandler("link", link_cmd))
@@ -785,91 +899,44 @@ def start_telegram_bot(flask_app) -> None:
         application.add_handler(CommandHandler("files", files_cmd))
         application.add_handler(CommandHandler("getfile", getfile_cmd))
         application.add_handler(CallbackQueryHandler(callback_handler))
-        application.add_handler(MessageHandler(filters.Sticker.ALL | filters.ANIMATION, set_start_media_handler))
-        application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auth_text_handler))
+        application.add_handler(MessageHandler(
+            filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE,
+            broadcast_media_handler,
+        ))
+        application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, broadcast_text_or_auth_handler))
         application.add_handler(MessageHandler(filters.Document.ALL, document_handler))
 
-        async def telegram_error_handler(update, context):
-            log.error(
-                "[TELEGRAM] Update handler error: %s",
-                context.error,
-                exc_info=(type(context.error), context.error, context.error.__traceback__)
-                if context.error else None,
-            )
-
-        application.add_error_handler(telegram_error_handler)
-        return application
-
-    async def polling_session():
-        application = await build_application()
-        initialized = False
-        started = False
-        polling = False
+        await application.initialize()
+        me = await application.bot.get_me()
+        log.info("[TELEGRAM] Authenticated as @%s (id=%s)", me.username, me.id)
         try:
-            await application.initialize()
-            initialized = True
-
-            # Validate the token and confirm which bot account is connecting.
-            me = await application.bot.get_me()
-            log.warning("[TELEGRAM] Authenticated as @%s (id=%s)", me.username, me.id)
-
+            await application.updater.start_polling(drop_pending_updates=True, bootstrap_retries=3)
             await application.start()
-            started = True
-            await application.updater.start_polling(
-                drop_pending_updates=True,
-                bootstrap_retries=3,
-                read_timeout=30,
-                write_timeout=30,
-                connect_timeout=20,
-                pool_timeout=20,
-            )
-            polling = True
-            log.warning("[TELEGRAM] BOT ONLINE — polling started successfully")
-
-            # Keep this session alive until an exception or process shutdown.
+            log.info("[TELEGRAM] BOT ONLINE — polling started successfully")
             await asyncio.Event().wait()
         finally:
-            if polling and application.updater:
-                try:
-                    await application.updater.stop()
-                except Exception:
-                    log.exception("[TELEGRAM] Error while stopping polling")
-            if started:
-                try:
-                    await application.stop()
-                except Exception:
-                    log.exception("[TELEGRAM] Error while stopping application")
-            if initialized:
-                try:
-                    await application.shutdown()
-                except Exception:
-                    log.exception("[TELEGRAM] Error while shutting down application")
+            if application.updater.running:
+                await application.updater.stop()
+            if application.running:
+                await application.stop()
+            await application.shutdown()
 
     def supervisor():
-        retry_seconds = max(5, int(os.environ.get("TELEGRAM_RETRY_SECONDS", "15")))
         attempt = 0
-        # Keep Flask's application context available to handlers that use it.
         with flask_app.app_context():
             while True:
                 attempt += 1
                 try:
-                    # SQLite setup belongs to the supervised thread: a DB issue
-                    # must not abort Gunicorn's web-panel startup.
                     db.init_telegram_tables()
-                    log.warning("[TELEGRAM] Starting polling session (attempt %s)", attempt)
+                    log.info("[TELEGRAM] Starting polling session (attempt %s)", attempt)
                     asyncio.run(polling_session())
-                    log.warning("[TELEGRAM] Polling session ended; restarting")
-                except Exception as exc:
-                    log.exception("[TELEGRAM] Startup/runtime failure: %s", exc)
+                    log.warning("[TELEGRAM] Polling session ended; retrying in 15 seconds")
+                except Exception:
+                    log.exception("[TELEGRAM] Startup/runtime failure")
+                    log.info("[TELEGRAM] Retrying in 15 seconds")
+                threading.Event().wait(15)
 
-                log.warning("[TELEGRAM] Retrying in %s seconds", retry_seconds)
-                threading.Event().wait(retry_seconds)
-
-    thread = threading.Thread(
-        target=supervisor,
-        name="dramax-telegram-supervisor",
-        daemon=True,
-    )
+    thread = threading.Thread(target=supervisor, name="dramax-telegram-supervisor", daemon=True)
     _APP = thread
     thread.start()
-    log.warning("[TELEGRAM] Supervisor thread launched; web panel remains independent")
+    log.info("[TELEGRAM] Supervisor thread launched; web panel remains independent")
