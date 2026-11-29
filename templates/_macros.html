@@ -44,6 +44,9 @@
         <a href="{{ url_for('my_files') }}" class="nav-item {{ 'active' if active == 'my_files' }}">
             <i class="fas fa-folder-open"></i> <span>My Files</span>
         </a>
+        <a href="{{ url_for('uptime_page') }}" class="nav-item {{ 'active' if active == 'uptime' }}">
+            <i class="fas fa-heartbeat"></i> <span>Uptime Monitor</span>
+        </a>
         {% if is_admin %}
         <div class="nav-section-title">Admin</div>
         <a href="{{ url_for('admin_panel') }}" class="nav-item {{ 'active' if active == 'admin' }}">

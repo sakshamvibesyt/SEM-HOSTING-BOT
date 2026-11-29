@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_macros.html" import flash_messages, sidebar with context %}
+{% block title %}Uptime Monitor - {{ panel_name }}{% endblock %}
+{% block body %}
+<div class="app-container">
+  {{ sidebar('uptime') }}
+  <main class="main-content" style="flex:1;height:100vh;overflow-y:auto">
+    <div class="top-bar"><div class="top-bar-left"><button class="menu-toggle" onclick="toggleSidebar()"><i class="fas fa-bars"></i></button><h1 class="page-title">Uptime <span>Monitor</span></h1></div><div class="top-actions"><span class="stat-tag"><i class="fas fa-shield-alt"></i> HTTP health checks</span></div></div>
+    <div class="content-area">
+      {{ flash_messages() }}
+      <div class="card fade-in"><div class="card-header"><div><div class="card-title"><i class="fas fa-globe"></i> Add a website or service</div><div class="text-secondary" style="font-size:12px;margin-top:5px">Monitor public HTTP/HTTPS endpoints. Checks run in the background.</div></div></div>
+        <div class="card-body"><form method="post" action="{{ url_for('uptime_add') }}" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end">
+          <div class="form-group"><label class="form-label">URL</label><input class="form-input" name="url" type="url" placeholder="https://example.com" required></div>
+          <div class="form-group"><label class="form-label">Display name</label><input class="form-input" name="name" placeholder="My website"></div>
+          {% if is_admin %}<div class="form-group"><label class="form-label">Client account</label><select class="form-input" name="user_id">{% for u in users %}<option value="{{ u.id }}">{{ u.username }} ({{ u.role }})</option>{% endfor %}</select></div>{% endif %}
+          <div class="form-group"><label class="form-label">Check interval</label><select class="form-input" name="interval"><option value="60">Every 1 minute</option><option value="300" selected>Every 5 minutes</option><option value="600">Every 10 minutes</option><option value="900">Every 15 minutes</option><option value="1800">Every 30 minutes</option></select></div>
+          <button class="btn btn-primary" type="submit"><i class="fas fa-plus"></i> Add URL</button>
+        </form></div>
+      </div>
+      {% if is_admin %}
+      <div class="card fade-in"><div class="card-header"><div class="card-title"><i class="fas fa-database"></i> MongoDB health & storage</div><span class="badge {{ 'badge-running' if mongo.connected else 'badge-stopped' }}">{{ 'CONNECTED' if mongo.connected else ('NOT CONFIGURED' if not mongo.configured else 'DISCONNECTED') }}</span></div><div class="card-body">
+        {% if mongo.connected %}<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px"><div class="stat-tag">Data: <b>{{ mongo.data_mb }} MB</b></div><div class="stat-tag">Storage: <b>{{ mongo.storage_mb }} MB</b></div><div class="stat-tag">Indexes: <b>{{ mongo.index_mb }} MB</b></div><div class="stat-tag">Collections: <b>{{ mongo.collections }}</b></div><div class="stat-tag">Documents: <b>{{ mongo.objects }}</b></div></div><p class="text-secondary" style="font-size:11px;margin-top:12px">{{ mongo.note }}</p>{% else %}<p class="text-secondary">{{ 'Set MONGODB_URI to enable MongoDB health metrics.' if not mongo.configured else 'MongoDB is configured but the connection/stat query failed.' }}</p>{% endif %}
+        <form method="post" action="{{ url_for('savebots_route') }}" style="margin-top:14px"><button class="btn btn-primary" type="submit"><i class="fas fa-cloud-upload-alt"></i> /savebots — Full backup now</button></form>
+      </div></div>
+      {% endif %}
+      <div class="card fade-in"><div class="card-header"><div class="card-title"><i class="fas fa-chart-line"></i> Monitored endpoints</div><span class="stat-tag">{{ monitors|length }} URL(s)</span></div><div class="card-body" style="padding:0">
+        {% for m in monitors %}
+        <div style="padding:16px;border-bottom:1px solid var(--border-color)">
+          <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div style="min-width:180px;flex:1"><div style="font-weight:700">{{ m.name }}</div><div style="font-size:12px;color:var(--text-secondary);overflow-wrap:anywhere">{{ m.url }}</div>{% if is_admin and m.username is defined %}<div style="font-size:11px;color:var(--text-secondary)">Owner: {{ m.username }}</div>{% endif %}</div><span class="badge {{ 'badge-running' if m.last_status == 'up' else ('badge-stopped' if m.last_status == 'down' else 'badge-pending') }}">{{ m.last_status|upper }}</span></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><span class="stat-tag">30d uptime <b>{{ m.summary.uptime }}%</b></span><span class="stat-tag">Avg response <b>{{ m.summary.avg_ms if m.summary.avg_ms is not none else '—' }} ms</b></span><span class="stat-tag">HTTP <b>{{ m.last_code or '—' }}</b></span><span class="stat-tag">Every <b>{{ (m.interval_seconds // 60) }} min</b></span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><form method="post" action="{{ url_for('uptime_check_now', monitor_id=m.id) }}"><button class="btn btn-secondary btn-sm"><i class="fas fa-sync"></i> Check now</button></form><form method="post" action="{{ url_for('uptime_toggle', monitor_id=m.id) }}"><button class="btn btn-secondary btn-sm">{{ 'Pause' if m.enabled else 'Resume' }}</button></form><form method="post" action="{{ url_for('uptime_delete', monitor_id=m.id) }}" onsubmit="return confirm('Delete this monitor and its history?')"><button class="btn btn-danger btn-sm"><i class="fas fa-trash"></i> Delete</button></form></div>
+          <details style="margin-top:12px"><summary style="cursor:pointer;color:var(--accent-cyan)">Alert message variables & customization</summary><form method="post" action="{{ url_for('uptime_template', monitor_id=m.id) }}" style="margin-top:10px"><label class="form-label">Telegram alert template</label><textarea class="form-input" name="alert_template" rows="5" placeholder="{status_emoji} {name} is {status}\nURL: {url}\nHTTP: {code}\nResponse: {response_time} ms\nUptime: {uptime}%">{{ m.alert_template }}</textarea><p class="text-secondary" style="font-size:11px">Variables: {status_emoji}, {name}, {url}, {status}, {code}, {response_time}, {checked_at}, {error}, {uptime}. Empty template uses the default message.</p><button class="btn btn-primary btn-sm" type="submit">Save message</button></form></details>
+          {% if m.checks %}<div style="display:flex;gap:4px;margin-top:12px;overflow:hidden">{% for c in m.checks|reverse %}<span title="{{ c.checked_at }} · {{ c.status }}" style="height:8px;flex:1;border-radius:3px;background:{{ '#22c55e' if c.status == 'up' else '#ef4444' }}"></span>{% endfor %}</div>{% endif %}
+        </div>
+        {% else %}<div class="empty-state"><div class="empty-icon"><i class="fas fa-globe"></i></div><div class="empty-title">No URLs monitored yet</div><div class="empty-text">Add your first website above. It will appear here with uptime history and response times.</div></div>{% endfor %}
+      </div></div>
+      <div class="card"><div class="card-body"><b>Monitoring notes</b><p class="text-secondary" style="font-size:12px;margin:6px 0 0">The monitor checks public HTTP/HTTPS URLs and sends Telegram alerts to linked accounts when a monitored endpoint changes between up and down. Monitoring availability depends on this Render service and its hosting plan remaining awake. For independent 24/7 checks during platform outages, run a separate always-on worker/service.</p></div></div>
+    </div>
+  </main>
+</div>
+{% endblock %}
