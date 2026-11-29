@@ -3,32 +3,25 @@ from __future__ import annotations
 
 import asyncio
 import io
-import html
 import logging
 import os
 import re
 import threading
-from urllib.parse import urlparse
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application, CommandHandler, ContextTypes, MessageHandler,
-    CallbackQueryHandler, ApplicationHandlerStop, TypeHandler, filters,
+    CallbackQueryHandler, filters,
 )
 
 import botmanager
 import db
-import backup
 
 log = logging.getLogger(__name__)
 _APP = None
 _MAX_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "20")) * 1024 * 1024
 PANEL_URL = os.environ.get("PANEL_URL", "https://sem-hosting-bot.onrender.com/").strip()
 WELCOME_VIDEO_URL = os.environ.get("WELCOME_VIDEO_URL", "").strip()
-FORCE_JOIN_VIDEO_URL = os.environ.get(
-    "FORCE_JOIN_VIDEO_URL",
-    "https://www.image2url.com/r2/default/videos/1793781045682-f99fe8eb-e9d8-428d-a440-ff0811aa6fcd.mp4",
-).strip()
 UPDATES_URL = os.environ.get("UPDATES_URL", "").strip()
 SUPPORT_URL = os.environ.get("SUPPORT_URL", "").strip()
 FORCE_SUB_CHANNEL = os.environ.get("FORCE_SUB_CHANNEL", "@drama_fonts").strip()
@@ -46,28 +39,17 @@ def _linked(update: Update):
     return db.get_user_by_telegram_chat(chat.id) if chat else None
 
 
-def _social_rows():
-    row = []
-    if UPDATES_URL:
-        row.append(InlineKeyboardButton("✦ 𝐔𝐏𝐃𝐀𝐓𝐄𝐒", url=UPDATES_URL))
-    if SUPPORT_URL:
-        row.append(InlineKeyboardButton("☏ 𝐒𝐔𝐏𝐏𝐎𝐑𝐓", url=SUPPORT_URL))
-    rows = [row] if row else []
-    rows.append([InlineKeyboardButton("♛ 𝐎𝐖𝐍𝐄𝐑", url=f"https://t.me/{OWNER_USERNAME}")])
-    return rows
-
-
 def _auth_keyboard():
-    rows = [[InlineKeyboardButton("🔐 𝐋𝐎𝐆𝐈𝐍", callback_data="auth:login"),
-             InlineKeyboardButton("✧ 𝐑𝐄𝐆𝐈𝐒𝐓𝐄𝐑", callback_data="auth:signup")]]
-    rows.extend(_social_rows())
-    rows.append([InlineKeyboardButton("❔ 𝐇𝐄𝐋𝐏", callback_data="help")])
-    return InlineKeyboardMarkup(rows)
-
-
-def _entry_keyboard():
-    rows = [[InlineKeyboardButton("✦ 𝐔𝐒𝐄 𝐌𝐄 ✦", callback_data="entry:open")]]
-    rows.extend(_social_rows())
+    rows = [
+        [InlineKeyboardButton("🔐 Login", callback_data="auth:login"),
+         InlineKeyboardButton("✨ Sign Up", callback_data="auth:signup")],
+        [InlineKeyboardButton("❔ Help", callback_data="help")],
+    ]
+    if UPDATES_URL:
+        rows.append([InlineKeyboardButton("📢 Updates", url=UPDATES_URL)])
+    if SUPPORT_URL:
+        rows.append([InlineKeyboardButton("💬 Support", url=SUPPORT_URL)])
+    rows.append([InlineKeyboardButton("👑 Owner", url=f"https://t.me/{OWNER_USERNAME}")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -82,32 +64,32 @@ def _user_keyboard():
 
 def _full_welcome(first: str) -> str:
     return (
-        "╭━━━〔 ⚡ 𝐏𝐑𝐈𝐕𝐀𝐓𝐄 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 ⚡ 〕━━━╮\n\n"
-        "       🖤 𝐖𝐄𝐋𝐂𝐎𝐌𝐄 𝐓𝐎\n"
-        "『 𝐃𝐑Λ𝐌Λ 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆\n\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        f"⌁ 𝐀𝐂𝐂𝐄𝐒𝐒 𝐆𝐑𝐀𝐍𝐓𝐄𝐃, {first}\n\n"
-        "💻 Your personal hosting terminal is ready.\n"
-        "Deploy, monitor and control your Python bots from Telegram.\n\n"
-        "୨୧ ━━━ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐅𝐄𝐀𝐓𝐔𝐑𝐄𝐒 ━━━ ୨୧\n\n"
-        "⚡ Instant Bot Deployment\n"
-        "📂 Secure File Management\n"
-        "🖥 Live Console & Logs\n"
-        "🔄 Start / Stop / Restart\n"
-        "🛡 Account Authentication\n"
-        "📊 Hosting Statistics\n\n"
-        "୨୧ ━━━ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐎𝐖𝐍𝐄𝐑 ━━━ ୨୧\n\n"
-        f"👑 @{OWNER_USERNAME}\n\n"
+        "╭━━━〔 ⚡ 𝐏𝐑𝐈𝐕𝐀𝐓𝐄 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 ⚡ 〕━━━╮\\n\\n"
+        "       🖤 𝐖𝐄𝐋𝐂𝐎𝐌𝐄 𝐓𝐎\\n"
+        "❛ ⤹⌯ ᯓ𓆰 𝐃 ꧊᱂ ᧘ ϻ ᧘ 𖤍 ➛🇨🇦 𝐇𝐨𝐬𝐭𝐢𝐧𝐠\\n\\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
+        f"⌁ 𝐀𝐂𝐂𝐄𝐒𝐒 𝐆𝐑𝐀𝐍𝐓𝐄𝐃, {first}\\n\\n"
+        "💻 Your personal hosting terminal is ready.\\n"
+        "Deploy, monitor and control your Python bots from Telegram.\\n\\n"
+        "୨୧ ━━━ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐅𝐄𝐀𝐓𝐔𝐑𝐄𝐒 ━━━ ୨୧\\n\\n"
+        "⚡ Instant Bot Deployment\\n"
+        "📂 Secure File Management\\n"
+        "🖥 Live Console & Logs\\n"
+        "🔄 Start / Stop / Restart\\n"
+        "🛡 Account Authentication\\n"
+        "📊 Hosting Statistics\\n\\n"
+        "୨୧ ━━━ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐎𝐖𝐍𝐄𝐑 ━━━ ୨୧\\n\\n"
+        f"👑 @{OWNER_USERNAME}\\n\\n"
         "⌁ 𝐂𝐎𝐃𝐄 • 𝐃𝐄𝐏𝐋𝐎𝐘 • 𝐂𝐎𝐍𝐓𝐑𝐎𝐋"
     )
 
 
 def _compact_welcome(first: str) -> str:
     return (
-        "╭━━━〔 ⚡ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 𝐒𝐘𝐒𝐓𝐄𝐌 ⚡ 〕━━━╮\n"
-        f"⌁ ACCESS GRANTED, {first}\n"
-        "💻 Your bot deployment terminal is ready.\n"
-        "⚡ Deploy • Manage • Monitor\n"
+        "╭━━━〔 ⚡ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 𝐒𝐘𝐒𝐓𝐄𝐌 ⚡ 〕━━━╮\\n"
+        f"⌁ ACCESS GRANTED, {first}\\n"
+        "💻 Your bot deployment terminal is ready.\\n"
+        "⚡ Deploy • Manage • Monitor\\n"
         "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯"
     )
 
@@ -127,344 +109,65 @@ async def _is_subscribed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return False
     try:
         member = await context.bot.get_chat_member(FORCE_SUB_CHANNEL, user.id)
-        return member.status in ("member", "administrator", "creator") or (member.status == "restricted" and getattr(member, "is_member", False))
+        return member.status in ("member", "administrator", "creator")
     except Exception:
         log.exception("Force-join check failed for %s; confirm bot is admin in channel", FORCE_SUB_CHANNEL)
         return False
 
 
 async def _require_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    """Require membership before allowing access to the hosting assistant."""
     if await _is_subscribed(update, context):
         return True
-
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🖤 JOIN THE NETWORK", url=FORCE_SUB_URL)],
-        [InlineKeyboardButton("💗 I HAVE JOINED ✓", callback_data="force:check")],
+        [InlineKeyboardButton("📢 JOIN CHANNEL", url=FORCE_SUB_URL)],
+        [InlineKeyboardButton("🔄 I HAVE JOINED", callback_data="force:check")],
     ])
-
-    # Cute cyber-terminal style verification caption (sent with the video).
-    caption = (
-        "╭━━━〔 🖤 𝐃𝐑Λ𝐌Λ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 〕━━━╮\n\n"
-        "       ୨୧ 𝐇𝐄𝐘, 𝐂𝐘𝐁𝐄𝐑 𝐅𝐑𝐈𝐄𝐍𝐃! ♡\n\n"
-        "⌁ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐈𝐍𝐈𝐓𝐈𝐀𝐋𝐈𝐙𝐄𝐃...\n"
-        "⌁ 𝐒𝐄𝐂𝐔𝐑𝐄 𝐂𝐎𝐍𝐍𝐄𝐂𝐓𝐈𝐎𝐍 ✓\n"
-        "⌁ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 𝐏𝐀𝐍𝐄𝐋 𝐎𝐍 𝐒𝐓𝐀𝐍𝐃𝐁𝐘...\n\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "୨୧ 𝐘𝐎𝐔𝐑 𝐂𝐘𝐁𝐄𝐑 𝐖𝐎𝐑𝐋𝐃 ♡\n\n"
-        "🤖 Deploy your Telegram bots\n"
-        "📂 Manage files & configurations\n"
-        "⚡ Start • Stop • Restart processes\n"
-        "📡 Monitor status & live logs\n\n"
-        "╭━━━〔 🔒 𝐀𝐂𝐂𝐄𝐒𝐒 𝐋𝐎𝐂𝐊𝐄𝐃 〕━━━╮\n\n"
-        "♡ Just one tiny step before entering!\n"
-        "Join our official channel, then return\n"
-        "here and tap I HAVE JOINED to unlock\n"
-        "your personal hosting terminal.\n\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "       ⌁ 𝐒𝐓𝐀𝐘 𝐂𝐔𝐓𝐄. 𝐒𝐓𝐀𝐘 𝐂𝐘𝐁𝐄𝐑. ♡\n"
-        "       👑 <tg-spoiler><a href=\"https://t.me/" + OWNER_USERNAME + "\">@" + OWNER_USERNAME + "</a></tg-spoiler>"
+    message = (
+        "📢 *Channel Join Required*\n\n"
+        "Hosting bot use karne ke liye pehle hamara official channel join karein.\n"
+        "Join karne ke baad *I HAVE JOINED* par tap karein."
     )
-
-    message = update.effective_message
-    if not message:
-        return False
-
-    if FORCE_JOIN_VIDEO_URL:
-        try:
-            await message.reply_video(
-                video=FORCE_JOIN_VIDEO_URL,
-                caption=caption,
-                parse_mode="HTML",
-                reply_markup=keyboard,
-            )
-            return False
-        except Exception:
-            log.exception("Force-join video send failed; sending text fallback")
-
-    await message.reply_text(
-        caption,
-        parse_mode="HTML",
-        reply_markup=keyboard,
-        disable_web_page_preview=True,
-    )
+    if update.callback_query:
+        await update.callback_query.message.reply_text(message, reply_markup=keyboard)
+    else:
+        await update.effective_message.reply_text(message, reply_markup=keyboard)
     return False
 
 
 async def _send_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
-    first = html.escape(user.first_name if user and user.first_name else "Cyber Friend")
+    first = user.first_name if user and user.first_name else "there"
     caption = (
-        f"╭━━━〔 🖤 𝐃𝐑Λ𝐌Λ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 〕━━━╮\n\n"
-        f"       ୨୧ 𝐖𝐄𝐋𝐂𝐎𝐌𝐄, {first}! ♡\n\n"
-        "⌁ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐒𝐓𝐀𝐓𝐔𝐒: <b>ONLINE</b> ✓\n"
-        "⌁ 𝐒𝐄𝐂𝐔𝐑𝐄 𝐒𝐄𝐒𝐒𝐈𝐎𝐍: <b>ACTIVE</b> ✓\n"
-        "⌁ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 𝐓𝐄𝐑𝐌𝐈𝐍𝐀𝐋: <b>READY</b> ✓\n\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "୨୧ 𝐘𝐎𝐔𝐑 𝐂𝐘𝐁𝐄𝐑 𝐓𝐎𝐎𝐋𝐊𝐈𝐓 ♡\n\n"
-        "🤖 Deploy and manage Telegram bots\n"
-        "📂 Upload files and manage configurations\n"
-        "⚡ Start • Stop • Restart processes\n"
-        "📡 Check bot status and live logs\n\n"
-        "╭━━━〔 ✦ 𝐂𝐇𝐎𝐎𝐒𝐄 𝐘𝐎𝐔𝐑 𝐍𝐄𝐗𝐓 𝐒𝐓𝐄𝐏 〕━━━╮\n"
-        "Use the buttons below to enter your control panel.\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        f"👑 <tg-spoiler><a href=\"https://t.me/{OWNER_USERNAME}\">@{OWNER_USERNAME}</a></tg-spoiler>\n"
-        "       ⌁ 𝐒𝐓𝐀𝐘 𝐂𝐔𝐓𝐄. 𝐒𝐓𝐀𝐘 𝐂𝐘𝐁𝐄𝐑. ♡"
+        f"💗 Hey {first}!\n\n"
+        "Welcome to *GXHOST Hosting* ✨\n"
+        "Your personal bot hosting assistant is ready!\n\n"
+        "🚀 Upload and manage your Python bots\n"
+        "📂 Access your bot files\n"
+        "⚡ Start, stop and restart your bots\n"
+        "📊 Check status and live logs\n\n"
+        "Choose an option below to get started."
     )
-    markup = _entry_keyboard()
+    markup = _user_keyboard() if _linked(update) else _auth_keyboard()
     if WELCOME_VIDEO_URL:
         try:
-            await update.effective_chat.send_video(
+            await update.effective_message.reply_video(
                 video=WELCOME_VIDEO_URL, caption=caption,
-                parse_mode="HTML", reply_markup=markup,
+                parse_mode="Markdown", reply_markup=markup,
             )
             return
         except Exception:
             log.exception("Welcome video could not be sent; falling back to text")
-    await update.effective_chat.send_message(
-        text=caption, parse_mode="HTML", reply_markup=markup,
-        disable_web_page_preview=True,
+    await update.effective_message.reply_text(
+        caption, parse_mode="Markdown", reply_markup=markup
     )
-
-async def _start_reaction(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int):
-    """Best-effort Telegram reaction; keep working on clients/chats without reactions."""
-    try:
-        from telegram import ReactionTypeEmoji
-        await context.bot.set_message_reaction(
-            chat_id=chat_id,
-            message_id=message_id,
-            reaction=[ReactionTypeEmoji(emoji="🦄")],
-            is_big=True,
-        )
-    except Exception:
-        log.debug("Start reaction unavailable for this chat", exc_info=True)
-
-
-async def _run_start_sequence(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Show a short cyber-terminal boot animation, then the actual welcome."""
-    message = update.effective_message
-    chat = update.effective_chat
-    if not message or not chat:
-        return
-    frames = [
-        "<b>DRAMAX // SECURE GATEWAY</b>\n\n<code>[■□□□□□□□□□] 10%</code>\n⌁ Initializing secure session...",
-        "<b>DRAMAX // SYSTEM SCAN</b>\n\n<code>[■■■■□□□□□□] 40%</code>\n⌁ Checking access nodes...\n⌁ Encrypting connection...",
-        "<b>DRAMAX // AUTHENTICATION</b>\n\n<code>[■■■■■■■□□□] 70%</code>\n⌁ Verifying Telegram session...\n⌁ Loading hosting modules...",
-        "<b>DRAMAX // SYSTEM ONLINE</b>\n\n<code>[■■■■■■■■■■] 100%</code>\n⌁ Secure connection established ✓\n⌁ Hosting terminal ready ✓",
-    ]
-    animation = await chat.send_message(text=frames[0], parse_mode="HTML")
-    for frame in frames[1:]:
-        await asyncio.sleep(0.75)
-        try:
-            await animation.edit_text(frame, parse_mode="HTML")
-        except Exception:
-            log.debug("Could not update boot animation frame", exc_info=True)
-    await asyncio.sleep(0.45)
-    try:
-        await animation.delete()
-    except Exception:
-        pass
-    await _send_welcome(update, context)
 
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("auth_state", None)
     context.user_data.pop("auth_mode", None)
-    if update.effective_message and update.effective_chat:
-        await _start_reaction(context, update.effective_chat.id, update.effective_message.message_id)
     if not await _require_subscription(update, context):
         return
-    await _run_start_sequence(update, context)
-
-
-def _is_owner(update: Update) -> bool:
-    user = update.effective_user
-    if not user:
-        return False
-    return str(user.id) == OWNER_ID or user.username == OWNER_USERNAME
-
-
-
-# --------------------------------------------------------------- Broadcast
-_BROADCAST_CONTENT_TYPES = ("text", "photo", "video", "animation", "document", "audio", "voice", "video_note")
-
-
-def _broadcast_keyboard(buttons):
-    if not buttons:
-        return None
-    return InlineKeyboardMarkup([[InlineKeyboardButton(label, url=url)] for label, url in buttons])
-
-
-def _valid_button_url(value: str) -> bool:
-    try:
-        parsed = urlparse(value.strip())
-        return parsed.scheme in ("https", "http") and bool(parsed.netloc)
-    except Exception:
-        return False
-
-
-async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not _is_owner(update):
-        await update.effective_message.reply_text("⛔ This command is reserved for the bot owner.")
-        return
-    context.user_data["broadcast_draft"] = {"stage": "content", "buttons": []}
-    await update.effective_message.reply_text(
-        "📣 *DRΛMA BROADCAST*\n\n"
-        "Ab apna message ya media bhejo. Text, photo, video, GIF, document, audio aur voice supported hain.\n\n"
-        "Content ke baad buttons add kar sakte ho. Cancel karne ke liye /cancel.",
-        parse_mode="Markdown",
-    )
-
-
-async def _capture_broadcast_content(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    draft = context.user_data.get("broadcast_draft")
-    if not draft or draft.get("stage") != "content":
-        return False
-    if not _is_owner(update):
-        context.user_data.pop("broadcast_draft", None)
-        return False
-    message = update.effective_message
-    if not message:
-        return True
-    if message.text and message.text.startswith("/"):
-        return False
-    draft["chat_id"] = update.effective_chat.id
-    draft["message_id"] = message.message_id
-    draft["stage"] = "buttons"
-    await message.reply_text(
-        "✅ Content received.\n\n"
-        "Ab har button ke liye ek message bhejo is format mein:\n"
-        "`Button name | https://example.com`\n\n"
-        "Har button alag row mein hoga. Buttons nahi chahiye to /skip, "
-        "aur button setup complete ho to /done bhejo.",
-        parse_mode="Markdown",
-    )
-    return True
-
-
-async def broadcast_media_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await _capture_broadcast_content(update, context)
-
-
-async def broadcast_text_or_auth_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    draft = context.user_data.get("broadcast_draft")
-    if draft and draft.get("stage") == "content":
-        if await _capture_broadcast_content(update, context):
-            return
-    if draft and draft.get("stage") == "buttons":
-        if not _is_owner(update):
-            return
-        value = (update.effective_message.text or "").strip()
-        if "|" not in value:
-            await update.effective_message.reply_text("⚠️ Format: `Button name | https://example.com`", parse_mode="Markdown")
-            return
-        label, url = [part.strip() for part in value.split("|", 1)]
-        if not label or len(label) > 64 or not _valid_button_url(url):
-            await update.effective_message.reply_text("⚠️ Button name 1–64 characters ka rakho aur valid http/https URL do.")
-            return
-        if len(draft["buttons"]) >= 8:
-            await update.effective_message.reply_text("Maximum 8 buttons allowed.")
-            return
-        draft["buttons"].append((label, url))
-        await update.effective_message.reply_text(f"✅ Button added ({len(draft['buttons'])}/8). Aur add karo ya /done bhejo.")
-        return
-    await auth_text_handler(update, context)
-
-
-async def broadcast_done_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    draft = context.user_data.get("broadcast_draft")
-    if not _is_owner(update) or not draft or draft.get("stage") != "buttons":
-        await update.effective_message.reply_text("No broadcast draft is waiting for buttons.")
-        return
-    draft["stage"] = "confirm"
-    keyboard = _broadcast_keyboard(draft["buttons"])
-    try:
-        await context.bot.copy_message(
-            chat_id=update.effective_chat.id, from_chat_id=draft["chat_id"],
-            message_id=draft["message_id"], reply_markup=keyboard,
-        )
-    except Exception:
-        log.exception("Broadcast preview failed")
-        draft["stage"] = "buttons"
-        await update.effective_message.reply_text("❌ Preview nahi ban paya. /done dobara try karo.")
-        return
-    await update.effective_message.reply_text(
-        "Preview upar hai. Kya ise linked users ko bhejna hai?",
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚀 SEND BROADCAST", callback_data="broadcast:confirm"),
-            InlineKeyboardButton("✖ CANCEL", callback_data="broadcast:cancel"),
-        ]]),
-    )
-
-
-async def broadcast_skip_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    draft = context.user_data.get("broadcast_draft")
-    if not _is_owner(update) or not draft or draft.get("stage") != "buttons":
-        await update.effective_message.reply_text("No broadcast draft is waiting for buttons.")
-        return
-    draft["buttons"] = []
-    await broadcast_done_cmd(update, context)
-
-
-async def broadcast_cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not _is_owner(update):
-        return
-    context.user_data.pop("broadcast_draft", None)
-    await update.effective_message.reply_text("Broadcast cancelled.")
-
-
-async def _execute_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    draft = context.user_data.get("broadcast_draft")
-    if not draft or draft.get("stage") != "confirm":
-        await update.effective_message.reply_text("Broadcast draft expired. Use /broadcast again.")
-        return
-    recipients = db.list_telegram_chat_ids()
-    source_chat = int(draft["chat_id"])
-    recipients = [chat_id for chat_id in recipients if int(chat_id) != source_chat]
-    if not recipients:
-        context.user_data.pop("broadcast_draft", None)
-        await update.effective_message.reply_text("No linked users found for broadcast.")
-        return
-    keyboard = _broadcast_keyboard(draft["buttons"])
-    status = await update.effective_message.reply_text(f"📡 Broadcast starting…\nRecipients: {len(recipients)}")
-    sent = failed = 0
-    for index, chat_id in enumerate(recipients, 1):
-        try:
-            await context.bot.copy_message(
-                chat_id=int(chat_id), from_chat_id=source_chat,
-                message_id=int(draft["message_id"]), reply_markup=keyboard,
-            )
-            sent += 1
-        except Exception as exc:
-            failed += 1
-            log.info("Broadcast delivery failed for chat %s: %s", chat_id, exc)
-        if index % 25 == 0:
-            try:
-                await status.edit_text(f"📡 Broadcast running…\nProgress: {index}/{len(recipients)}\nSent: {sent} · Failed: {failed}")
-            except Exception:
-                pass
-        await asyncio.sleep(0.06)
-    context.user_data.pop("broadcast_draft", None)
-    await status.edit_text(
-        "✅ *BROADCAST COMPLETED*\n\n"
-        f"Total: {len(recipients)}\nSent: {sent}\nFailed: {failed}",
-        parse_mode="Markdown",
-    )
-
-
-async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        "╭━━━〔 ✦ 𝐃𝐑Λ𝐌Λ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 〕━━━╮\n\n"
-        "🔐 /start — Open the welcome menu\n"
-        "📂 /upload — Upload a bot file\n"
-        "🤖 /bots — View your bots\n"
-        "🌐 /pannel — Open the hosting panel\n"
-        "📊 /status BOT_ID — Check bot status\n"
-        "📜 /logs BOT_ID — View bot logs\n\n"
-        "Owner tools: /broadcast — send an announcement\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
-    )
+    await _send_welcome(update, context)
 
 
 async def pannel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -493,43 +196,14 @@ async def _ask_username(query, context, mode: str):
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data or ""
-    if data in ("broadcast:confirm", "broadcast:cancel"):
-        if not _is_owner(update):
-            await query.answer("Not authorized", show_alert=True)
-            return
-        await query.answer()
-        if data == "broadcast:cancel":
-            context.user_data.pop("broadcast_draft", None)
-            await query.message.reply_text("Broadcast cancelled.")
-        else:
-            await _execute_broadcast(update, context)
-        return
     if data == "force:check":
         if await _is_subscribed(update, context):
-            await query.answer("Access verified ✓")
-            try:
-                await _start_reaction(context, query.message.chat_id, query.message.message_id)
-                await query.message.delete()
-            except Exception:
-                log.debug("Could not remove force-join prompt after verification", exc_info=True)
-            await _run_start_sequence(update, context)
+            await query.answer("Verified!")
+            await _send_welcome(update, context)
         else:
-            await query.answer("Please join the required channel first.", show_alert=True)
+            await query.answer("Please join @drama_fonts first.", show_alert=True)
         return
     await query.answer()
-    if data == "entry:open":
-        try:
-            await query.message.delete()
-        except Exception:
-            pass
-        await query.message.chat.send_message(
-            "╭━━━〔 ✦ 𝐀𝐂𝐂𝐎𝐔𝐍𝐓 𝐀𝐂𝐂𝐄𝐒𝐒 〕━━━╮\n\n"
-            "Choose how you want to continue.\n"
-            "Existing account? Login. New here? Register.\n"
-            "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
-            reply_markup=_auth_keyboard(),
-        )
-        return
     if data in ("welcome:expand", "welcome:collapse"):
         first = update.effective_user.first_name if update.effective_user else "USER"
         expanded = data == "welcome:expand"
@@ -636,8 +310,8 @@ async def auth_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.link_telegram_account(user["id"], update.effective_chat.id)
         await update.effective_chat.send_message(
             f"🎉 *{ 'Account Created' if mode == 'signup' else 'Login Successful' }!*\n\n"
-            f"Welcome to Drama Hosting, *{username}* 💗\n\n"
-            "Your Telegram account is now connected with your Drama Hosting account.\n"
+            f"Welcome to GXHOST, *{username}* 💗\n\n"
+            "Your Telegram account is now connected with your GXHOST account.\n"
             "You can now upload and manage your bots from here. 🚀",
             parse_mode="Markdown",
             reply_markup=_user_keyboard(),
@@ -700,8 +374,6 @@ async def upload_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if await _capture_broadcast_content(update, context):
-        return
     user = _linked(update)
     doc = update.effective_message.document
     if not user:
@@ -850,43 +522,20 @@ async def getfile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_document(document=fh, filename=os.path.basename(target))
 
 
-
-async def force_join_gate(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Block every bot interaction until the user joins the required channel."""
-    # The verification button itself must be allowed through so it can check membership.
-    query = update.callback_query
-    if query and query.data == "force:check":
-        return
-    if not update.effective_user:
-        return
-    if await _is_subscribed(update, context):
-        return
-    incoming = update.effective_message
-    if incoming and incoming.text and incoming.text.split()[0].split("@")[0] == "/start":
-        await _start_reaction(context, update.effective_chat.id, incoming.message_id)
-    await _require_subscription(update, context)
-    raise ApplicationHandlerStop
-
-
 def start_telegram_bot(flask_app) -> None:
-    """Run Telegram polling in a supervised daemon thread."""
-    token = (os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("BOT_TOKEN") or "").strip()
+    """Start polling in a daemon thread when TELEGRAM_BOT_TOKEN is configured."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
-        log.info("[TELEGRAM] TELEGRAM_BOT_TOKEN not set; Telegram bot disabled")
+        log.info("TELEGRAM_BOT_TOKEN not set; Telegram control bot disabled")
         return
     global _APP
-    if _APP is not None and _APP.is_alive():
+    if _APP is not None:
         return
+    db.init_telegram_tables()
 
-    async def polling_session():
+    async def runner():
         application = Application.builder().token(token).build()
-        application.add_handler(TypeHandler(Update, force_join_gate), group=-1)
         application.add_handler(CommandHandler("start", start_cmd))
-        application.add_handler(CommandHandler("help", help_cmd))
-        application.add_handler(CommandHandler("broadcast", broadcast_cmd))
-        application.add_handler(CommandHandler("done", broadcast_done_cmd))
-        application.add_handler(CommandHandler("skip", broadcast_skip_cmd))
-        application.add_handler(CommandHandler("cancel", broadcast_cancel_cmd))
         application.add_handler(CommandHandler("pannel", pannel_cmd))
         application.add_handler(CommandHandler("panel", pannel_cmd))
         application.add_handler(CommandHandler("link", link_cmd))
@@ -899,44 +548,25 @@ def start_telegram_bot(flask_app) -> None:
         application.add_handler(CommandHandler("files", files_cmd))
         application.add_handler(CommandHandler("getfile", getfile_cmd))
         application.add_handler(CallbackQueryHandler(callback_handler))
-        application.add_handler(MessageHandler(
-            filters.PHOTO | filters.VIDEO | filters.ANIMATION | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE,
-            broadcast_media_handler,
-        ))
-        application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, broadcast_text_or_auth_handler))
+        application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auth_text_handler))
         application.add_handler(MessageHandler(filters.Document.ALL, document_handler))
-
         await application.initialize()
-        me = await application.bot.get_me()
-        log.info("[TELEGRAM] Authenticated as @%s (id=%s)", me.username, me.id)
+        await application.start()
+        await application.updater.start_polling(drop_pending_updates=True)
         try:
-            await application.updater.start_polling(drop_pending_updates=True, bootstrap_retries=3)
-            await application.start()
-            log.info("[TELEGRAM] BOT ONLINE — polling started successfully")
             await asyncio.Event().wait()
         finally:
-            if application.updater.running:
-                await application.updater.stop()
-            if application.running:
-                await application.stop()
+            await application.updater.stop()
+            await application.stop()
             await application.shutdown()
 
-    def supervisor():
-        attempt = 0
+    def thread_main():
         with flask_app.app_context():
-            while True:
-                attempt += 1
-                try:
-                    db.init_telegram_tables()
-                    log.info("[TELEGRAM] Starting polling session (attempt %s)", attempt)
-                    asyncio.run(polling_session())
-                    log.warning("[TELEGRAM] Polling session ended; retrying in 15 seconds")
-                except Exception:
-                    log.exception("[TELEGRAM] Startup/runtime failure")
-                    log.info("[TELEGRAM] Retrying in 15 seconds")
-                threading.Event().wait(15)
+            try:
+                asyncio.run(runner())
+            except Exception:
+                log.exception("Telegram bot stopped")
 
-    thread = threading.Thread(target=supervisor, name="dramax-telegram-supervisor", daemon=True)
-    _APP = thread
+    thread = threading.Thread(target=thread_main, name="gxhost-telegram", daemon=True)
     thread.start()
-    log.info("[TELEGRAM] Supervisor thread launched; web panel remains independent")
+    _APP = thread
