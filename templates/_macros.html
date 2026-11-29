@@ -52,6 +52,9 @@
         <a href="{{ url_for('admin_panel') }}" class="nav-item {{ 'active' if active == 'admin' }}">
             <i class="fas fa-shield-alt"></i> <span>Admin Panel</span>
         </a>
+        <a href="{{ url_for('mongodb_health_page') }}" class="nav-item {{ 'active' if active == 'mongodb' }}">
+            <i class="fas fa-database"></i> <span>MongoDB Health</span>
+        </a>
         {% endif %}
     </nav>
 

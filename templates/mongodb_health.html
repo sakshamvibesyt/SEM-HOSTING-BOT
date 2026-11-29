@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_macros.html" import flash_messages, sidebar with context %}
+{% block title %}MongoDB Health · {{ panel_name }}{% endblock %}
+{% block body %}
+<div class="app-container">
+  {{ sidebar('mongodb') }}
+  <main class="main-content" style="flex:1;min-width:0;min-height:100vh">
+    <div class="top-bar">
+      <div class="top-bar-left"><button class="menu-toggle" onclick="toggleSidebar()"><i class="fas fa-bars"></i></button><h1 class="page-title">MongoDB <span>Health</span></h1></div>
+      <div class="top-actions"><span class="stat-tag"><i class="fas fa-sync-alt"></i> Auto refresh: 30s</span><button class="btn btn-secondary btn-sm" id="refreshMongo"><i class="fas fa-redo"></i> Check now</button></div>
+    </div>
+    <div class="content-area" style="max-width:1400px">
+      {{ flash_messages() }}
+      <div class="card fade-in" style="margin-bottom:20px">
+        <div class="card-header"><div><div class="card-title"><i class="fas fa-heartbeat"></i> Live connection health</div><div class="text-secondary" style="font-size:12px;margin-top:5px">A real MongoDB ping and server/database statistics check</div></div><span id="mongoStatus" class="badge {{ 'badge-running' if mongo.connected else 'badge-stopped' }}">{{ 'HEALTHY' if mongo.connected else ('NOT CONFIGURED' if not mongo.configured else 'UNHEALTHY') }}</span></div>
+        <div class="card-body">
+          <div id="mongoError" class="text-secondary" style="margin-bottom:12px">{{ mongo.error if mongo.error else ('MONGODB_URI is not configured.' if not mongo.configured else '') }}</div>
+          <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:0">
+            <div class="stat-card"><div class="stat-icon green"><i class="fas fa-plug"></i></div><div class="stat-value" id="mongoLatency">{{ mongo.latency_ms if mongo.latency_ms is defined else '—' }}{% if mongo.latency_ms is defined %} ms{% endif %}</div><div class="stat-label">Ping latency</div></div>
+            <div class="stat-card"><div class="stat-icon purple"><i class="fas fa-database"></i></div><div class="stat-value" id="mongoData">{{ mongo.data_mb if mongo.data_mb is defined else '—' }}{% if mongo.data_mb is defined %} MB{% endif %}</div><div class="stat-label">Logical data size</div></div>
+            <div class="stat-card"><div class="stat-icon orange"><i class="fas fa-hdd"></i></div><div class="stat-value" id="mongoStorage">{{ mongo.storage_mb if mongo.storage_mb is defined else '—' }}{% if mongo.storage_mb is defined %} MB{% endif %}</div><div class="stat-label">Allocated storage</div></div>
+            <div class="stat-card"><div class="stat-icon purple"><i class="fas fa-layer-group"></i></div><div class="stat-value" id="mongoIndexes">{{ mongo.index_mb if mongo.index_mb is defined else '—' }}{% if mongo.index_mb is defined %} MB{% endif %}</div><div class="stat-label">Index size</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-card"><div class="stat-icon green"><i class="fas fa-server"></i></div><div class="stat-value" id="mongoVersion">{{ mongo.server_version if mongo.server_version is defined else '—' }}</div><div class="stat-label">MongoDB server version</div></div>
+        <div class="stat-card"><div class="stat-icon purple"><i class="fas fa-network-wired"></i></div><div class="stat-value" id="mongoConnections">{% if mongo.connections_current is defined %}{{ mongo.connections_current }} / {{ mongo.connections_available }}{% else %}—{% endif %}</div><div class="stat-label">Connections current / available</div></div>
+        <div class="stat-card"><div class="stat-icon orange"><i class="fas fa-folder"></i></div><div class="stat-value" id="mongoCollections">{{ mongo.collections if mongo.collections is defined else '—' }}</div><div class="stat-label">Collections</div></div>
+        <div class="stat-card"><div class="stat-icon purple"><i class="fas fa-file-alt"></i></div><div class="stat-value" id="mongoObjects">{{ mongo.objects if mongo.objects is defined else '—' }}</div><div class="stat-label">Documents</div></div>
+        <div class="stat-card"><div class="stat-icon green"><i class="fas fa-archive"></i></div><div class="stat-value" id="mongoGridfs">{{ mongo.gridfs_files if mongo.gridfs_files is defined else '—' }}</div><div class="stat-label">GridFS backup files</div></div>
+        <div class="stat-card"><div class="stat-icon orange"><i class="fas fa-box"></i></div><div class="stat-value" id="mongoGridfsSize">{{ mongo.gridfs_mb if mongo.gridfs_mb is defined else '—' }}{% if mongo.gridfs_mb is defined %} MB{% endif %}</div><div class="stat-label">GridFS backup size</div></div>
+      </div>
+      <div class="card fade-in">
+        <div class="card-header"><div class="card-title"><i class="fas fa-info-circle"></i> Database details</div></div>
+        <div class="card-body">
+          <p>Database: <b id="mongoDbName">{{ mongo.database if mongo.database is defined else '—' }}</b></p>
+          <p>MongoDB process uptime: <b id="mongoUptime">{% if mongo.uptime_seconds is defined %}{{ (mongo.uptime_seconds // 86400) }}d {{ ((mongo.uptime_seconds % 86400) // 3600) }}h{% else %}—{% endif %}</b></p>
+          <p>Server resident memory: <b id="mongoResident">{% if mongo.resident_mb is defined %}{{ mongo.resident_mb }} MB{% else %}—{% endif %}</b></p>
+          <p class="text-secondary" id="mongoChecked" style="font-size:12px">{{ mongo.checked_at if mongo.checked_at is defined else 'Not checked yet' }}</p>
+          <p class="text-secondary" style="font-size:12px">Storage figures show database-level usage, not the MongoDB Atlas plan quota or remaining cluster disk. Check Atlas for plan-level quota and billing limits.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function(){
+ const endpoint={{ url_for('mongodb_health_api')|tojson }};
+ const $=id=>document.getElementById(id);
+ const fmt=(v,suffix='')=>v===undefined||v===null?'—':String(v)+suffix;
+ async function refresh(){
+   const btn=$('refreshMongo'); if(btn) btn.disabled=true;
+   try{
+     const response=await fetch(endpoint,{headers:{'Accept':'application/json'},cache:'no-store'});
+     if(!response.ok) throw new Error('Health endpoint returned HTTP '+response.status);
+     const d=await response.json();
+     $('mongoStatus').textContent=d.connected?'HEALTHY':(d.configured?'UNHEALTHY':'NOT CONFIGURED');
+     $('mongoStatus').className='badge '+(d.connected?'badge-running':'badge-stopped');
+     $('mongoError').textContent=d.connected?'MongoDB ping successful.':(d.configured?'Connection failed: '+(d.error||'unknown error'):'MONGODB_URI is not configured.');
+     $('mongoLatency').textContent=fmt(d.latency_ms,' ms');
+     $('mongoData').textContent=fmt(d.data_mb,' MB');
+     $('mongoStorage').textContent=fmt(d.storage_mb,' MB');
+     $('mongoIndexes').textContent=fmt(d.index_mb,' MB');
+     $('mongoVersion').textContent=fmt(d.server_version);
+     $('mongoConnections').textContent=d.connections_current===undefined?'—':d.connections_current+' / '+d.connections_available;
+     $('mongoCollections').textContent=fmt(d.collections);
+     $('mongoObjects').textContent=fmt(d.objects);
+     $('mongoGridfs').textContent=fmt(d.gridfs_files);
+     $('mongoGridfsSize').textContent=fmt(d.gridfs_mb,' MB');
+     $('mongoDbName').textContent=fmt(d.database);
+     $('mongoUptime').textContent=d.uptime_seconds===undefined?'—':Math.floor(d.uptime_seconds/86400)+'d '+Math.floor((d.uptime_seconds%86400)/3600)+'h';
+     $('mongoResident').textContent=fmt(d.resident_mb,' MB');
+     $('mongoChecked').textContent='Last checked: '+(d.checked_at||new Date().toISOString());
+   }catch(e){$('mongoStatus').textContent='CHECK FAILED';$('mongoStatus').className='badge badge-stopped';$('mongoError').textContent=e.message;}
+   finally{if(btn)btn.disabled=false;}
+ }
+ $('refreshMongo').addEventListener('click',refresh);
+ setInterval(refresh,30000);
+})();
+</script>
+{% endblock %}
