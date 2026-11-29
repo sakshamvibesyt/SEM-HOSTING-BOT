@@ -393,29 +393,64 @@ def stop() -> None:
 
 
 def mongo_stats() -> dict:
-    """Return safe MongoDB database statistics for the admin dashboard."""
+    """Return a fresh, bounded MongoDB health check and usage snapshot.
+
+    No URI, hostname, credentials, or server topology is returned to the UI.
+    """
     uri, db_name = _settings()
     if not uri:
-        return {"configured": False, "connected": False}
+        return {"configured": False, "connected": False, "status": "not_configured"}
+    client = None
+    started = datetime.now(timezone.utc)
     try:
-        client = MongoClient(uri, serverSelectionTimeoutMS=2500, connectTimeoutMS=2500)
+        client = MongoClient(
+            uri, serverSelectionTimeoutMS=3000, connectTimeoutMS=3000,
+            socketTimeoutMS=5000, appname="GXHosting-Monitor"
+        )
         client.admin.command("ping")
-        stats = client[db_name].command("dbStats", scale=1024 * 1024)
+        latency_ms = round((datetime.now(timezone.utc) - started).total_seconds() * 1000, 2)
+        database = client[db_name]
+        stats = database.command("dbStats", scale=1024 * 1024)
+        server = client.admin.command("serverStatus")
+        connections = server.get("connections", {}) or {}
+        memory = server.get("mem", {}) or {}
+        try:
+            gridfs = database["hosting_backups.files"].count_documents({})
+            gridfs_bytes = database["hosting_backups.files"].aggregate([
+                {"$group": {"_id": None, "bytes": {"$sum": "$length"}}}
+            ])
+            gridfs_row = next(iter(gridfs_bytes), {})
+            gridfs_mb = round(float(gridfs_row.get("bytes", 0)) / (1024 * 1024), 2)
+        except Exception:
+            gridfs, gridfs_mb = 0, 0.0
         result = {
-            "configured": True, "connected": True,
-            "database": db_name,
+            "configured": True, "connected": True, "status": "healthy",
+            "database": db_name, "latency_ms": latency_ms,
+            "server_version": str(server.get("version", "unknown")),
+            "uptime_seconds": int(server.get("uptime", 0)),
             "data_mb": round(float(stats.get("dataSize", 0)), 2),
             "storage_mb": round(float(stats.get("storageSize", 0)), 2),
             "index_mb": round(float(stats.get("indexSize", 0)), 2),
             "collections": int(stats.get("collections", 0)),
             "objects": int(stats.get("objects", 0)),
-            "note": "MongoDB database usage; provider plan quota is not exposed by dbStats.",
+            "connections_current": int(connections.get("current", 0)),
+            "connections_available": int(connections.get("available", 0)),
+            "resident_mb": round(float(memory.get("resident", 0)), 2),
+            "gridfs_files": int(gridfs), "gridfs_mb": gridfs_mb,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "note": "Database usage is not the same as the Atlas cluster quota. Atlas plan limits must be checked in Atlas.",
         }
-        client.close()
         return result
     except Exception as exc:
         log.warning("MongoDB health/stat query failed: %s", exc)
-        return {"configured": True, "connected": False, "error": type(exc).__name__}
+        return {
+            "configured": True, "connected": False, "status": "unhealthy",
+            "error": type(exc).__name__,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }
+    finally:
+        if client is not None:
+            client.close()
 
 
 def save_new_bot_files() -> dict:

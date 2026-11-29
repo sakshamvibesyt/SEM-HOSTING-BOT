@@ -619,6 +619,24 @@ def status(bot_id: int):
     )
 
 
+# --------------------------------------------------------- MongoDB control center
+
+@app.get("/admin/mongodb")
+@login_required
+@admin_required
+def mongodb_health_page():
+    """Dedicated admin-only MongoDB health and storage dashboard."""
+    return render_template("mongodb_health.html", mongo=backup.mongo_stats())
+
+
+@app.get("/admin/api/mongodb-health")
+@login_required
+@admin_required
+def mongodb_health_api():
+    """On-demand health check; deliberately restricted to administrators."""
+    return jsonify(backup.mongo_stats())
+
+
 # ------------------------------------------------------------- uptime center
 
 @app.get("/uptime")

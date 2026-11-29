@@ -31,3 +31,13 @@
 - Auto-recovery restarts bots after a service restart, but a restart/deploy can still cause a short interruption.
 - Uploaded Python bot code is executed with the hosting service account's privileges. This repository does not sandbox client code or enforce per-bot CPU/RAM limits. Do not expose it to untrusted clients until each bot is isolated in its own container/OS security boundary and resource limits are enforced.
 - A full end-to-end Render/MongoDB/Telegram deployment test must be performed in your own staging service; this workspace has no access to your production secrets or Render account.
+
+
+## MongoDB Health Center update
+
+- Added a dedicated admin-only sidebar page at `/admin/mongodb`.
+- Added an admin-only JSON health endpoint at `/admin/api/mongodb-health`.
+- Health checks execute a real MongoDB `ping` and report ping latency, server version, MongoDB process uptime, current/available connections, database data/storage/index size, collection/document counts, resident memory, and GridFS backup file count/size.
+- The page refreshes every 30 seconds and includes a manual Check Now action.
+- No MongoDB URI, credentials, hostname, or topology details are sent to the browser.
+- Database size is not represented as Atlas quota/free disk; Atlas plan quota remains available in the Atlas console only.
