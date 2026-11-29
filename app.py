@@ -43,6 +43,7 @@ from flask import (
 import botmanager
 import db
 import backup
+import uptime_monitor
 
 load_dotenv()
 
@@ -53,6 +54,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 # Restore the MongoDB snapshot before SQLite schema initialization on a fresh
 # deployment. Existing local data is never overwritten by an older snapshot.
 backup.restore_if_needed(DATA_DIR)
+backup.restore_assets_if_missing(DATA_DIR)
 
 
 def _stable_secret_key() -> str:
@@ -98,10 +100,14 @@ botmanager.configure(
 )
 # A previous worker's children may still be alive and can no longer be
 # supervised, so clear those rows before the dashboard can show them as running.
-botmanager.reconcile_on_boot()
+_recover_bot_ids = botmanager.reconcile_on_boot()
 botmanager.start_monitor()
+if os.environ.get("AUTO_RECOVER_BOTS", "1") == "1":
+    botmanager.start_recovery(_recover_bot_ids)
 backup.start(DATA_DIR)
+uptime_monitor.start()
 atexit.register(backup.stop)
+atexit.register(uptime_monitor.stop)
 atexit.register(botmanager.shutdown)
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
@@ -612,6 +618,102 @@ def status(bot_id: int):
         uptime=botmanager.format_uptime(botmanager.uptime_seconds(bot)),
     )
 
+
+# ------------------------------------------------------------- uptime center
+
+@app.get("/uptime")
+@login_required
+def uptime_page():
+    user = current_user()
+    monitors = db.list_uptime_monitors(None if user["role"] == "admin" else user["id"])
+    cards = []
+    for monitor in monitors:
+        item = dict(monitor)
+        item["summary"] = db.uptime_summary(int(monitor["id"]))
+        item["checks"] = db.recent_uptime_checks(int(monitor["id"]), 12)
+        cards.append(item)
+    mongo = backup.mongo_stats()
+    return render_template("uptime.html", monitors=cards, mongo=mongo, is_admin=user["role"] == "admin", users=db.list_users() if user["role"] == "admin" else [])
+
+@app.post("/uptime/add")
+@login_required
+def uptime_add():
+    user = current_user()
+    from uptime_monitor import validate_public_url
+    try:
+        url = validate_public_url(request.form.get("url", ""))
+        name = (request.form.get("name") or url)[:80]
+        target_user_id = int(request.form.get("user_id") or user["id"])
+        if user["role"] != "admin":
+            target_user_id = int(user["id"])
+        elif db.get_user(target_user_id) is None:
+            raise ValueError("Selected client account was not found.")
+        interval = int(request.form.get("interval", "300"))
+        if interval not in (60, 300, 600, 900, 1800):
+            raise ValueError("Choose a supported monitoring interval.")
+        if len(db.list_uptime_monitors(target_user_id)) >= int(os.environ.get("MAX_UPTIME_MONITORS_PER_USER", "20")):
+            raise ValueError("This account's monitoring URL limit has been reached.")
+        db.create_uptime_monitor(target_user_id, url, name, interval)
+        flash("URL added. First health check will run shortly.", "success")
+    except Exception as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("uptime_page"))
+
+@app.post("/uptime/<int:monitor_id>/delete")
+@login_required
+def uptime_delete(monitor_id):
+    user = current_user()
+    deleted = db.delete_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    flash("Monitor deleted." if deleted else "Monitor not found.", "success" if deleted else "error")
+    return redirect(url_for("uptime_page"))
+
+@app.post("/uptime/<int:monitor_id>/toggle")
+@login_required
+def uptime_toggle(monitor_id):
+    user = current_user()
+    monitor = db.get_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    if not monitor:
+        abort(404)
+    db.set_uptime_enabled(monitor_id, int(monitor["user_id"]), not bool(monitor["enabled"]))
+    return redirect(url_for("uptime_page"))
+
+@app.post("/uptime/<int:monitor_id>/check")
+@login_required
+def uptime_check_now(monitor_id):
+    user = current_user()
+    monitor = db.get_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    if not monitor:
+        abort(404)
+    result = uptime_monitor.check_monitor(monitor_id)
+    flash("Check complete: " + result.get("status", result.get("message", "unknown")), "success" if result.get("ok") else "warning")
+    return redirect(url_for("uptime_page"))
+
+@app.post("/uptime/<int:monitor_id>/template")
+@login_required
+def uptime_template(monitor_id):
+    user = current_user()
+    monitor = db.get_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    if not monitor:
+        abort(404)
+    db.update_uptime_template(monitor_id, int(monitor["user_id"]), request.form.get("alert_template", ""))
+    flash("Alert message template saved.", "success")
+    return redirect(url_for("uptime_page"))
+
+@app.post("/savebots")
+@login_required
+def savebots_route():
+    user = current_user()
+    if user["role"] != "admin":
+        abort(403)
+    try:
+        result = backup.create_full_snapshot()
+        if not result:
+            raise RuntimeError("MongoDB backup is not configured or no bot data is available.")
+        flash("Verified full hosting backup saved to MongoDB.", "success")
+    except Exception as exc:
+        app.logger.exception("/savebots failed")
+        flash("Backup failed: " + str(exc)[:220], "error")
+    return redirect(url_for("uptime_page"))
 
 # ------------------------------------------------------------------- admin
 

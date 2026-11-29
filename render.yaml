@@ -29,10 +29,22 @@ services:
         value: "20"
       - key: MONITOR_INTERVAL
         value: "3"
+      - key: AUTO_RECOVER_BOTS
+        value: "1"
+      - key: MAX_UPTIME_MONITORS_PER_USER
+        value: "20"
+      - key: UPTIME_WORKERS
+        value: "8"
       - key: COOKIE_SECURE
         value: "1"
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DATABASE
+        value: gx_hosting
+      - key: BACKUP_INTERVAL_SECONDS
+        value: "300"
       - key: PANEL_URL
         value: "https://sem-hosting-bot.onrender.com/"
       - key: WELCOME_VIDEO_URL

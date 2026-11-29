@@ -16,6 +16,8 @@ from telegram.ext import (
 
 import botmanager
 import db
+import uptime_monitor
+import backup
 
 log = logging.getLogger(__name__)
 _APP = None
@@ -57,6 +59,7 @@ def _user_keyboard():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📂 Upload Bot", callback_data="user:upload"),
          InlineKeyboardButton("🤖 My Bots", callback_data="user:bots")],
+        [InlineKeyboardButton("🌐 Uptime Monitor", callback_data="user:uptime")],
         [InlineKeyboardButton("🌐 Open Hosting Panel", url=PANEL_URL)],
         [InlineKeyboardButton("❔ Help", callback_data="help")],
     ])
@@ -193,6 +196,77 @@ async def _ask_username(query, context, mode: str):
     )
 
 
+async def cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.pop("uptime_state", None)
+    await update.effective_message.reply_text("Cancelled. Use /uptime to reopen the monitor menu.")
+
+
+async def uptime_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    if not user:
+        await update.effective_message.reply_text("🔐 Please /start and Login first to manage uptime monitors.")
+        return
+    await _send_uptime_menu(update.effective_message, user)
+
+
+async def _send_uptime_menu(message, user):
+    monitors = db.list_uptime_monitors(user["id"])
+    online = sum(1 for m in monitors if m["last_status"] == "up")
+    down = sum(1 for m in monitors if m["last_status"] == "down")
+    paused = sum(1 for m in monitors if not m["enabled"])
+    rows = [
+        [InlineKeyboardButton("➕ Add URL", callback_data="uptime:add"), InlineKeyboardButton("📋 My URLs", callback_data="uptime:list")],
+        [InlineKeyboardButton("📊 Dashboard", callback_data="uptime:dashboard"), InlineKeyboardButton("⚙️ Settings", callback_data="uptime:settings")],
+        [InlineKeyboardButton("🔄 Check all now", callback_data="uptime:checkall"), InlineKeyboardButton("❓ Help", callback_data="uptime:help")],
+        [InlineKeyboardButton("📈 Analytics", callback_data="uptime:analytics"), InlineKeyboardButton("👤 Account", callback_data="uptime:account")],
+    ]
+    text = (
+        "🌐 *UPTIME MONITOR*\n\n"
+        "✨ Your website reliability command center\n"
+        "I check your public websites and notify you when they go down or recover.\n\n"
+        f"🌐 Monitored websites: *{len(monitors)}*\n"
+        f"🟢 Online: *{online}*\n🔴 Down: *{down}*\n⏸ Paused: *{paused}*\n\n"
+        "🔔 Alerts: outages and recoveries\n📊 Reports: uptime, response times and history\n"
+        "⏱ Default interval: every 5 minutes\n\n"
+        "⚡ Tap *Add URL* or send `/uptime` to open this menu."
+    )
+    await message.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def _send_uptime_dashboard(message, user):
+    monitors = db.list_uptime_monitors(user["id"])
+    overall = db.uptime_overall_summary(user["id"])["uptime"]
+    online = sum(1 for m in monitors if m["last_status"] == "up")
+    down = sum(1 for m in monitors if m["last_status"] == "down")
+    paused = sum(1 for m in monitors if not m["enabled"])
+    lines = [
+        "📊 *UPTIME DASHBOARD*", "",
+        f"🌐 Monitored: *{len(monitors)}*", f"🟢 Online: *{online}*",
+        f"🔴 Down: *{down}*", f"⏸ Paused: *{paused}*",
+        f"📈 Overall observed uptime (30d): *{overall}%*", "",
+    ]
+    for monitor in monitors[:15]:
+        summary = db.uptime_summary(int(monitor["id"]))
+        emoji = "🟢" if monitor["last_status"] == "up" else "🔴" if monitor["last_status"] == "down" else "⚪"
+        lines.append(f"{emoji} {monitor['name']} · {summary['uptime']}% · {monitor['last_response_ms'] or '—'} ms")
+    await message.reply_text("\n".join(lines)[:4000], parse_mode="Markdown")
+
+
+async def savebots_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    owner_ok = str(update.effective_user.id if update.effective_user else "") == OWNER_ID
+    if not owner_ok and (not user or user["role"] != "admin"):
+        await update.effective_message.reply_text("⛔ Admin only command.")
+        return
+    msg = await update.effective_message.reply_text("📦 Scanning hosting data and creating a verified MongoDB backup…")
+    try:
+        ok = backup.create_full_snapshot()
+        await msg.edit_text("✅ Full backup verified in MongoDB. Accounts, bot files, logs and metadata are included." if ok else "❌ Backup could not be created. Check server logs and MongoDB configuration.")
+    except Exception as exc:
+        log.exception("/savebots command failed")
+        await msg.edit_text("❌ Backup failed: " + str(exc)[:300])
+
+
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     data = query.data or ""
@@ -204,6 +278,65 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Please join @drama_fonts first.", show_alert=True)
         return
     await query.answer()
+    if data.startswith("uptime:"):
+        user = _linked(update)
+        if not user:
+            await query.message.reply_text("🔐 Please /start and Login first.")
+            return
+        action = data.split(":", 1)[1]
+        monitors = db.list_uptime_monitors(user["id"])
+        if action.startswith("pause:") or action.startswith("check:"):
+            mode, raw_id = action.split(":", 1)
+            if not raw_id.isdigit():
+                await query.message.reply_text("Invalid monitor ID.")
+                return
+            monitor = db.get_uptime_monitor(int(raw_id), user["id"])
+            if not monitor:
+                await query.message.reply_text("Monitor not found.")
+                return
+            if mode == "pause":
+                db.set_uptime_enabled(int(raw_id), user["id"], not bool(monitor["enabled"]))
+                await query.message.reply_text("▶️ Monitoring resumed." if not monitor["enabled"] else "⏸ Monitoring paused.")
+            else:
+                result = uptime_monitor.check_monitor(int(raw_id))
+                await query.message.reply_text(f"{'🟢' if result.get('ok') else '🔴'} {monitor['name']}: {result.get('status', result.get('message'))} · {result.get('response_ms', '—')} ms")
+        elif action == "add":
+            context.user_data["uptime_state"] = "add_url"
+            await query.message.reply_text("🔗 Send the website URL to monitor (example: https://example.com). Private/local IPs are blocked for safety.")
+        elif action == "list":
+            if not monitors:
+                await query.message.reply_text("No URLs yet. Tap Add URL from /uptime.")
+            else:
+                lines = ["📋 *YOUR MONITORED URLS*"]
+                buttons = []
+                for m in monitors[:25]:
+                    lines.append(f"\n{'🟢' if m['last_status']=='up' else '🔴' if m['last_status']=='down' else '⚪'} *{m['name']}*\n`{m['url']}`\nID: `{m['id']}` · {m['last_status']} · {'active' if m['enabled'] else 'paused'}")
+                    buttons.append([InlineKeyboardButton("⏸ Pause" if m['enabled'] else "▶️ Resume", callback_data=f"uptime:pause:{m['id']}"), InlineKeyboardButton("🔄 Check", callback_data=f"uptime:check:{m['id']}")])
+                await query.message.reply_text("\n".join(lines)[:4000], parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(buttons))
+        elif action == "dashboard":
+            await _send_uptime_dashboard(query.message, user)
+        elif action == "checkall":
+            await query.message.reply_text("🔄 Checking your URLs now…")
+            results = []
+            for m in monitors:
+                if m["enabled"]:
+                    result = uptime_monitor.check_monitor(int(m["id"]))
+                    results.append(f"{'🟢' if result.get('ok') else '🔴'} {m['name']}: {result.get('status', result.get('message'))} · {result.get('response_ms', '—')} ms")
+            await query.message.reply_text("\n".join(results)[:4000] if results else "No active URLs to check.")
+        elif action == "analytics":
+            lines = ["📈 *UPTIME ANALYTICS · LAST 30 DAYS*"]
+            for m in monitors[:40]:
+                summary = db.uptime_summary(int(m["id"]))
+                lines.append(f"{m['name']}: *{summary['uptime']}%* · avg {summary['avg_ms'] or '—'} ms · {summary['checks']} checks")
+            await query.message.reply_text("\n".join(lines)[:4000], parse_mode="Markdown")
+        elif action == "settings":
+            context.user_data["uptime_state"] = "alert_template"
+            await query.message.reply_text("⚙️ Send your alert message template. Variables: {name}, {url}, {status}, {code}, {response_time}, {checked_at}, {error}, {uptime}, {status_emoji}. Send `default` to clear and use the standard alert.")
+        elif action == "account":
+            await query.message.reply_text(f"👤 Account: {user['username']}\nMonitors: {len(monitors)}\nMaximum: {os.environ.get('MAX_UPTIME_MONITORS_PER_USER', '20')}")
+        elif action == "help":
+            await query.message.reply_text("Send a URL using Add URL. Checks run at your selected interval. You receive a Telegram message when a URL changes between DOWN and UP. Use /uptime to reopen the menu.")
+        return
     if data in ("welcome:expand", "welcome:collapse"):
         first = update.effective_user.first_name if update.effective_user else "USER"
         expanded = data == "welcome:expand"
@@ -232,11 +365,40 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif data == "user:bots":
         await bots_cmd(update, context)
+    elif data == "user:uptime":
+        user = _linked(update)
+        if user:
+            await _send_uptime_menu(query.message, user)
     elif data == "user:upload":
         await upload_cmd(update, context)
 
 
 async def auth_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uptime_state = context.user_data.get("uptime_state")
+    if uptime_state:
+        user = _linked(update)
+        value = (update.effective_message.text or "").strip()
+        if not user:
+            context.user_data.pop("uptime_state", None)
+            await update.effective_message.reply_text("🔐 Please /start and Login first.")
+            return
+        if uptime_state == "add_url":
+            try:
+                url = uptime_monitor.validate_public_url(value)
+                if len(db.list_uptime_monitors(user["id"])) >= int(os.environ.get("MAX_UPTIME_MONITORS_PER_USER", "20")):
+                    raise ValueError("Your URL limit has been reached.")
+                db.create_uptime_monitor(user["id"], url, url, 300)
+                context.user_data.pop("uptime_state", None)
+                await update.effective_message.reply_text(f"✅ URL added!\n{url}\nChecks run every 5 minutes. Use /uptime to manage it.")
+            except Exception as exc:
+                await update.effective_message.reply_text("❌ " + str(exc) + "\nSend another URL or /cancel.")
+            return
+        if uptime_state == "alert_template":
+            template = "" if value.lower() == "default" else value
+            db.update_uptime_template_for_user(user["id"], template)
+            context.user_data.pop("uptime_state", None)
+            await update.effective_message.reply_text("✅ Alert template saved for your monitors. Use /uptime to continue.")
+            return
     state = context.user_data.get("auth_state")
     if not state:
         return
@@ -547,6 +709,9 @@ def start_telegram_bot(flask_app) -> None:
         application.add_handler(CommandHandler("logs", logs_cmd))
         application.add_handler(CommandHandler("files", files_cmd))
         application.add_handler(CommandHandler("getfile", getfile_cmd))
+        application.add_handler(CommandHandler("uptime", uptime_cmd))
+        application.add_handler(CommandHandler("savebots", savebots_cmd))
+        application.add_handler(CommandHandler("cancel", cancel_cmd))
         application.add_handler(CallbackQueryHandler(callback_handler))
         application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auth_text_handler))
         application.add_handler(MessageHandler(filters.Document.ALL, document_handler))

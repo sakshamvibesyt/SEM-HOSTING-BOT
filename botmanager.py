@@ -50,6 +50,7 @@ _LAUNCHER_PREFIX = "_sc_launcher_"
 _PROCS: dict[int, subprocess.Popen] = {}
 _PROCS_LOCK = threading.RLock()
 _MONITOR_THREAD: threading.Thread | None = None
+_RECOVERY_THREAD: threading.Thread | None = None
 _STOPPING: set[int] = set()
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -642,15 +643,18 @@ def _still_our_child(pid: int) -> bool:
     return _LAUNCHER_PREFIX in cmdline
 
 
-def reconcile_on_boot() -> None:
-    """Clear stale 'running' rows left behind by a previous worker.
+def reconcile_on_boot() -> list[int]:
+    """Reap stale child processes and return previously-running bot IDs for recovery.
 
     Children are spawned with ``start_new_session=True`` so a hard worker
     restart does not kill them. Any bot still marked running at boot therefore
     belongs to a dead worker and is unmanageable; terminate it if it is really
     ours, then mark it stopped.
     """
+    recover_ids: list[int] = []
     for bot in db.running_bots():
+        if bot["entry_point"] and bot["status"] == "running":
+            recover_ids.append(int(bot["id"]))
         pid = bot["pid"]
         if pid and _still_our_child(pid):
             try:
@@ -667,6 +671,40 @@ def reconcile_on_boot() -> None:
             pass
         db.set_bot_status(bot["id"], "stopped")
         db.clear_bot_pid(bot["id"])
+    return recover_ids
+
+
+def _recovery_loop(bot_ids: list[int]) -> None:
+    # Let the web worker finish binding its port before dependency installs begin.
+    time.sleep(2)
+    for bot_id in bot_ids:
+        bot = db.get_bot(bot_id)
+        owner = db.get_user(int(bot["user_id"])) if bot else None
+        if not bot or not owner or owner["is_banned"]:
+            continue
+        for attempt in range(1, 3):
+            try:
+                ok, message, _pid = start(bot)
+                log_message = f"Boot recovery bot={bot_id} attempt={attempt} ok={ok}: {message}"
+                import logging
+                logging.getLogger("gx.recovery").info(log_message)
+                if ok or "already running" in message.lower():
+                    break
+            except Exception:
+                import logging
+                logging.getLogger("gx.recovery").exception("Boot recovery failed for bot %s", bot_id)
+            time.sleep(5)
+
+
+def start_recovery(bot_ids: list[int]) -> None:
+    """Recover previously running bots in the background without delaying web startup."""
+    global _RECOVERY_THREAD
+    if not bot_ids:
+        return
+    if _RECOVERY_THREAD is not None and _RECOVERY_THREAD.is_alive():
+        return
+    _RECOVERY_THREAD = threading.Thread(target=_recovery_loop, args=(list(bot_ids),), name="bot-boot-recovery", daemon=True)
+    _RECOVERY_THREAD.start()
 
 
 def shutdown() -> None:

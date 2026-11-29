@@ -30,13 +30,11 @@ admin you just created.
 ### Verify it
 
 ```bash
-python tools/check_templates.py    # Jinja structure + url_for/endpoint check
-python tools/smoke_test.py         # full route walk against a throwaway DB
+python -m compileall -q .
 ```
 
-`smoke_test.py` exercises registration, the upload/approval gate, cross-account
-isolation, path traversal, and a real bot start/stop/restart cycle. Add
-`--no-exec` to skip spawning a child process.
+This checks Python syntax. Before using real client bots, run a staging
+end-to-end test on the same Render plan and MongoDB configuration as production.
 
 ---
 
@@ -55,6 +53,12 @@ All settings are environment variables (`.env` is read at startup).
 | `COOKIE_SECURE` | `0` | Set to `1` when served over HTTPS. |
 | `INHERIT_ENV` | `0` | `1` lets bots inherit the panel's environment instead of a clean one. |
 | `TELEGRAM_BOT_TOKEN` | empty | Optional Telegram control bot token from @BotFather. |
+| `MONGODB_URI` | empty | MongoDB Atlas connection string for GridFS file backups and snapshots. |
+| `MONGODB_DATABASE` | `gx_hosting` | MongoDB database used for backup storage and metrics. |
+| `BACKUP_INTERVAL_SECONDS` | `300` | Account snapshot interval. |
+| `AUTO_RECOVER_BOTS` | `1` | Restart bots that were running before a service restart. |
+| `MAX_UPTIME_MONITORS_PER_USER` | `20` | Maximum uptime URLs per account. |
+| `UPTIME_WORKERS` | `8` | Concurrent background HTTP checks (bounded to 2–16). |
 
 ---
 
@@ -241,3 +245,19 @@ Set these environment variables on Render:
 In Telegram, `/start` displays Login and Sign Up. Both use the same account database as the website panel. A successful Telegram login links that Telegram chat to the matching panel account. `/pannel` (or `/panel`) sends the panel URL with an Open Panel button.
 
 For account security, the bot attempts to delete the password message after processing it. Telegram message deletion is best-effort; do not use a password that you share with other services.
+
+## Uptime monitoring and MongoDB backups
+
+- Open **Uptime Monitor** in the panel or send `/uptime` to the Telegram bot.
+- Add public HTTP/HTTPS URLs, pause/resume checks, run a manual check, view 30-day uptime and average response time, and customize outage/recovery alert templates.
+- Alert template variables: `{status_emoji}`, `{name}`, `{url}`, `{status}`, `{code}`, `{response_time}`, `{checked_at}`, `{error}`, `{uptime}`.
+- Private/local IP addresses and localhost URLs are rejected by the monitor.
+- The admin panel shows MongoDB database data/storage/index usage and connection health. MongoDB `dbStats` does not expose the Atlas plan quota; check the provider console for the actual cluster quota.
+- Admins can run `/savebots` in Telegram or use the admin button in the panel. This stores changed bot files incrementally in GridFS by SHA-256 and creates a verified database/log snapshot. Old file versions are retained so a prior version can be recovered; storage usage can therefore grow over time.
+- On boot, missing bot uploads can be restored from GridFS and bots that were running before a restart are started again when `AUTO_RECOVER_BOTS=1`.
+
+### Always-on deployment notes
+
+The Render blueprint uses a paid Starter web service and a persistent disk mounted at `data/`. Do not change this service to a Free plan if you need it to remain awake. Keep one instance and one Gunicorn worker: bot subprocess supervision is currently local to that single service. Auto-recovery handles process restarts, but no single-process hosting platform can guarantee zero downtime during deploys, host maintenance, or outages. For independent uptime checks while this service is unavailable, use a separate external monitor/worker.
+
+Set `MONGODB_URI` and `MONGODB_DATABASE` in Render environment variables. Keep `DATA_DIR` pointing at the mounted persistent disk. Backups are not a substitute for the persistent disk; use `/savebots` after new bot uploads or meaningful file changes.

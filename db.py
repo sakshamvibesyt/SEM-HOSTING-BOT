@@ -53,6 +53,33 @@ CREATE TABLE IF NOT EXISTS bots (
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS uptime_monitors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    interval_seconds INTEGER NOT NULL DEFAULT 300,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_status TEXT NOT NULL DEFAULT 'unknown',
+    last_code INTEGER,
+    last_response_ms INTEGER,
+    last_checked_at TEXT,
+    alert_template TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_uptime_user ON uptime_monitors(user_id);
+CREATE TABLE IF NOT EXISTS uptime_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monitor_id INTEGER NOT NULL,
+    checked_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    status_code INTEGER,
+    response_ms INTEGER,
+    error TEXT,
+    FOREIGN KEY (monitor_id) REFERENCES uptime_monitors(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_uptime_checks_monitor_time ON uptime_checks(monitor_id, checked_at);
 CREATE INDEX IF NOT EXISTS idx_bots_user ON bots (user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_user_name ON bots (user_id, name);
 """
@@ -345,3 +372,61 @@ def get_user_by_telegram_chat(chat_id: int) -> sqlite3.Row | None:
 
 def unlink_telegram_chat(chat_id: int) -> None:
     _write("DELETE FROM telegram_links WHERE chat_id = ?", (chat_id,))
+
+
+# ---------------------------------------------------------- uptime monitors
+
+def create_uptime_monitor(user_id: int, url: str, name: str = "", interval_seconds: int = 300, alert_template: str = "") -> int:
+    return _write(
+        "INSERT INTO uptime_monitors (user_id, url, name, interval_seconds, alert_template, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (user_id, url, name or url, int(interval_seconds), alert_template, utc_now()),
+    )
+
+def get_uptime_monitor(monitor_id: int, user_id: int | None = None):
+    if user_id is None:
+        return _one("SELECT * FROM uptime_monitors WHERE id = ?", (monitor_id,))
+    return _one("SELECT * FROM uptime_monitors WHERE id = ? AND user_id = ?", (monitor_id, user_id))
+
+def list_uptime_monitors(user_id: int | None = None):
+    if user_id is None:
+        return _q("SELECT m.*, u.username FROM uptime_monitors m JOIN users u ON u.id=m.user_id ORDER BY m.id DESC")
+    return _q("SELECT * FROM uptime_monitors WHERE user_id = ? ORDER BY id DESC", (user_id,))
+
+def delete_uptime_monitor(monitor_id: int, user_id: int | None = None) -> bool:
+    if user_id is None:
+        return bool(_write("DELETE FROM uptime_monitors WHERE id = ?", (monitor_id,)))
+    return bool(_write("DELETE FROM uptime_monitors WHERE id = ? AND user_id = ?", (monitor_id, user_id)))
+
+def set_uptime_enabled(monitor_id: int, user_id: int, enabled: bool) -> None:
+    _write("UPDATE uptime_monitors SET enabled = ? WHERE id = ? AND user_id = ?", (int(enabled), monitor_id, user_id))
+
+def update_uptime_template(monitor_id: int, user_id: int, template: str) -> None:
+    _write("UPDATE uptime_monitors SET alert_template = ? WHERE id = ? AND user_id = ?", (template[:1800], monitor_id, user_id))
+
+def record_uptime_check(monitor_id: int, status: str, status_code: int | None, response_ms: int | None, error: str | None = None) -> None:
+    checked = utc_now()
+    with _Cursor() as con:
+        con.execute("INSERT INTO uptime_checks (monitor_id, checked_at, status, status_code, response_ms, error) VALUES (?, ?, ?, ?, ?, ?)", (monitor_id, checked, status, status_code, response_ms, (error or "")[:500]))
+        con.execute("UPDATE uptime_monitors SET last_status=?, last_code=?, last_response_ms=?, last_checked_at=? WHERE id=?", (status, status_code, response_ms, checked, monitor_id))
+        con.execute("DELETE FROM uptime_checks WHERE monitor_id=? AND id NOT IN (SELECT id FROM uptime_checks WHERE monitor_id=? ORDER BY id DESC LIMIT 2000)", (monitor_id, monitor_id))
+
+def uptime_summary(monitor_id: int) -> dict[str, Any]:
+    row = _one("SELECT COUNT(*) total, SUM(CASE WHEN status='up' THEN 1 ELSE 0 END) good, AVG(response_ms) avg_ms FROM uptime_checks WHERE monitor_id=? AND checked_at >= datetime('now','-30 days')", (monitor_id,))
+    total = int(row['total'] or 0) if row else 0
+    good = int(row['good'] or 0) if row else 0
+    return {"checks": total, "uptime": round((good / total) * 100, 2) if total else 0.0, "avg_ms": round(float(row['avg_ms']), 1) if row and row['avg_ms'] is not None else None}
+
+def recent_uptime_checks(monitor_id: int, limit: int = 100):
+    return _q("SELECT * FROM uptime_checks WHERE monitor_id=? ORDER BY id DESC LIMIT ?", (monitor_id, max(1, min(int(limit), 500))))
+
+def linked_chat_ids(user_id: int) -> list[int]:
+    return [int(r['chat_id']) for r in _q("SELECT chat_id FROM telegram_links WHERE user_id=?", (user_id,))]
+
+def update_uptime_template_for_user(user_id: int, template: str) -> None:
+    _write("UPDATE uptime_monitors SET alert_template = ? WHERE user_id = ?", (template[:1800], user_id))
+
+def uptime_overall_summary(user_id: int) -> dict[str, Any]:
+    row = _one("SELECT COUNT(*) total, SUM(CASE WHEN c.status='up' THEN 1 ELSE 0 END) good FROM uptime_checks c JOIN uptime_monitors m ON m.id=c.monitor_id WHERE m.user_id=? AND c.checked_at >= datetime('now','-30 days')", (user_id,))
+    total = int(row["total"] or 0) if row else 0
+    good = int(row["good"] or 0) if row else 0
+    return {"checks": total, "uptime": round(good / total * 100, 2) if total else 0.0}
