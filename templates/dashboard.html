@@ -131,6 +131,8 @@
                         {% endif %}
                         <button class="btn btn-secondary btn-sm" onclick="controlBot({{ bot['id'] }}, 'restart')"><i class="fas fa-redo"></i> Restart</button>
                         <button class="btn btn-secondary btn-sm" onclick="toggleConsole({{ bot['id'] }})"><i class="fas fa-terminal"></i> Console</button>
+                        <a class="btn btn-secondary btn-sm" href="{{ url_for('my_files') }}"><i class="fas fa-folder-open"></i> Files</a>
+                        <a class="btn btn-secondary btn-sm" href="{{ url_for('bot_variables', bot_id=bot['id']) }}"><i class="fas fa-sliders-h"></i> Variables</a>
                         {% if bot['status'] in ('setup', 'rejected') %}
                         <a class="btn btn-secondary btn-sm" href="{{ url_for('setup', bot_id=bot['id']) }}"><i class="fas fa-cog"></i> Setup</a>
                         {% endif %}

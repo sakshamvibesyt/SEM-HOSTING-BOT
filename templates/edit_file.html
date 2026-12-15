@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% from "_macros.html" import flash_messages, sidebar with context %}
+{% block title %}Edit {{ relpath }} - {{ panel_name }}{% endblock %}
+{% block body %}
+<div class="app-container">{{ sidebar('my_files') }}<main class="main-content" style="flex:1;height:100vh;overflow-y:auto;">
+<div class="top-bar"><div class="top-bar-left"><button class="menu-toggle" onclick="toggleSidebar()"><i class="fas fa-bars"></i></button><h1 class="page-title">File <span>Editor</span></h1></div><div class="top-actions"><a class="btn btn-secondary" href="{{ url_for('my_files') }}"><i class="fas fa-arrow-left"></i> Files</a></div></div>
+<div class="content-area">{{ flash_messages() }}<div class="card fade-in"><div class="card-header"><div><div class="card-title">{{ relpath }}</div><div style="font-size:12px;color:var(--text-secondary);">{{ bot['name'] }} · Max 1 MB · UTF-8 text</div></div></div><div class="card-body"><form method="POST"><textarea name="content" spellcheck="false" style="width:100%;min-height:60vh;background:var(--bg-main);color:var(--text-primary);border:1px solid var(--border-color);border-radius:12px;padding:16px;font:13px/1.6 'JetBrains Mono',monospace;resize:vertical;">{{ content }}</textarea><div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;"><button class="btn btn-primary" type="submit"><i class="fas fa-save"></i> Save changes</button><a class="btn btn-secondary" href="{{ url_for('my_files') }}">Cancel</a></div><p style="font-size:12px;color:var(--text-secondary);margin-top:12px;">If this bot is running, saving restarts it automatically. Keep a backup before editing important code.</p></form></div></div></div></main></div>
+{% endblock %}

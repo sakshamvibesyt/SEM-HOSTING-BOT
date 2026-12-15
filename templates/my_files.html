@@ -42,6 +42,11 @@
                         {{ badge(bot['status']) }}
                     </div>
 
+                    <div class="card-body" style="padding: 12px 18px; display:flex; gap:8px; flex-wrap:wrap;">
+                        <a class="btn btn-secondary btn-sm" href="{{ url_for('bot_variables', bot_id=bot['id']) }}"><i class="fas fa-sliders-h"></i> Environment</a>
+                        <a class="btn btn-secondary btn-sm" href="{{ url_for('setup', bot_id=bot['id']) }}"><i class="fas fa-cog"></i> Entry point</a>
+                        <a class="btn btn-secondary btn-sm" href="{{ url_for('logs', bot_id=bot['id']) }}"><i class="fas fa-terminal"></i> Logs</a>
+                    </div>
                     <div class="card-body" style="padding: 0;">
                         <div class="file-tree">
                             {% for file in folder.files %}
@@ -60,6 +65,9 @@
                                 </div>
                                 <div class="file-right-group">
                                     <div class="file-size-str">{{ file.size|human_size }}</div>
+                                    {% if file.name.lower().endswith(('.py', '.txt', '.json', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.md', '.html', '.css', '.js')) %}
+                                    <a href="{{ url_for('edit_file', bot_id=bot['id'], relpath=file.name) }}" class="btn btn-primary btn-sm btn-icon" title="Edit file"><i class="fas fa-pen"></i></a>
+                                    {% endif %}
                                     <a href="{{ url_for('download_file', bot_id=bot['id'], relpath=file.name) }}" class="btn btn-secondary btn-sm btn-icon" title="Download file"><i class="fas fa-download"></i></a>
                                     {% if not file.is_entry %}
                                     <form method="POST" action="{{ url_for('delete_file', bot_id=bot['id'], relpath=file.name) }}" onsubmit="return confirm('Delete {{ file.name }}?');" style="display:inline;">

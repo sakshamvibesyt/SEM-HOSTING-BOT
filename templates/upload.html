@@ -59,6 +59,13 @@
                     </form>
                 </div>
             </div>
+            <div class="card fade-in" style="max-width:720px; margin:18px auto 0;">
+                <div class="card-header"><div class="card-title"><i class="fab fa-github"></i> Deploy from GitHub</div></div>
+                <div class="card-body">
+                    <p style="color:var(--text-secondary);font-size:13px;margin:0 0 14px;">Import a public repository directly. The panel downloads the latest default-branch snapshot.</p>
+                    <a href="{{ url_for('deploy_github') }}" class="btn btn-secondary w-full"><i class="fab fa-github"></i> Connect Repository</a>
+                </div>
+            </div>
         </div>
     </main>
 </div>
