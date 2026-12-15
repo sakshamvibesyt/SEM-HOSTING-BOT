@@ -45,63 +45,59 @@ def _linked(update: Update):
 
 def _auth_keyboard():
     rows = [
-        [InlineKeyboardButton("🔐 Login", callback_data="auth:login"),
-         InlineKeyboardButton("✨ Sign Up", callback_data="auth:signup")],
-        [InlineKeyboardButton("❔ Help", callback_data="help")],
+        [InlineKeyboardButton("🔐  Login", callback_data="auth:login"),
+         InlineKeyboardButton("✦  Create account", callback_data="auth:signup")],
+        [InlineKeyboardButton("❔  Help & commands", callback_data="help")],
     ]
     if UPDATES_URL:
-        rows.append([InlineKeyboardButton("📢 Updates", url=UPDATES_URL)])
+        rows.append([InlineKeyboardButton("↗  Updates channel", url=UPDATES_URL)])
     if SUPPORT_URL:
-        rows.append([InlineKeyboardButton("💬 Support", url=SUPPORT_URL)])
-    rows.append([InlineKeyboardButton("👑 Owner", url=f"https://t.me/{OWNER_USERNAME}")])
+        rows.append([InlineKeyboardButton("↗  Support", url=SUPPORT_URL)])
+    if OWNER_USERNAME:
+        rows.append([InlineKeyboardButton("♛  Owner", url=f"https://t.me/{OWNER_USERNAME}")])
     return InlineKeyboardMarkup(rows)
-
 
 def _user_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📂 Upload Bot", callback_data="user:upload"),
-         InlineKeyboardButton("🤖 My Bots", callback_data="user:bots")],
-        [InlineKeyboardButton("🌐 Uptime Monitor", callback_data="user:uptime")],
-        [InlineKeyboardButton("🌐 Open Hosting Panel", url=PANEL_URL)],
-        [InlineKeyboardButton("❔ Help", callback_data="help")],
+        [InlineKeyboardButton("📤  Upload", callback_data="user:upload"),
+         InlineKeyboardButton("▦  My deployments", callback_data="user:bots")],
+        [InlineKeyboardButton("◷  Uptime monitor", callback_data="user:uptime")],
+        [InlineKeyboardButton("↗  Hosting dashboard", url=PANEL_URL)],
+        [InlineKeyboardButton("❔  Help & commands", callback_data="help")],
     ])
 
-
 def _full_welcome(first: str) -> str:
+    safe_first = (first or "there").replace("\n", " ")[:48]
     return (
-        "╭━━━〔 ⚡ 𝐏𝐑𝐈𝐕𝐀𝐓𝐄 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 ⚡ 〕━━━╮\\n\\n"
-        "       🖤 𝐖𝐄𝐋𝐂𝐎𝐌𝐄 𝐓𝐎\\n"
-        "❛ ⤹⌯ ᯓ𓆰 𝐃 ꧊᱂ ᧘ ϻ ᧘ 𖤍 ➛🇨🇦 𝐇𝐨𝐬𝐭𝐢𝐧𝐠\\n\\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\\n\\n"
-        f"⌁ 𝐀𝐂𝐂𝐄𝐒𝐒 𝐆𝐑𝐀𝐍𝐓𝐄𝐃, {first}\\n\\n"
-        "💻 Your personal hosting terminal is ready.\\n"
-        "Deploy, monitor and control your Python bots from Telegram.\\n\\n"
-        "୨୧ ━━━ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐅𝐄𝐀𝐓𝐔𝐑𝐄𝐒 ━━━ ୨୧\\n\\n"
-        "⚡ Instant Bot Deployment\\n"
-        "📂 Secure File Management\\n"
-        "🖥 Live Console & Logs\\n"
-        "🔄 Start / Stop / Restart\\n"
-        "🛡 Account Authentication\\n"
-        "📊 Hosting Statistics\\n\\n"
-        "୨୧ ━━━ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐎𝐖𝐍𝐄𝐑 ━━━ ୨୧\\n\\n"
-        f"👑 @{OWNER_USERNAME}\\n\\n"
-        "⌁ 𝐂𝐎𝐃𝐄 • 𝐃𝐄𝐏𝐋𝐎𝐘 • 𝐂𝐎𝐍𝐓𝐑𝐎𝐋"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "        ◈  GXHOST  ◈\n"
+        "     HOSTING CONTROL\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"Welcome, {safe_first}.\n"
+        "Your hosting workspace is ready.\n\n"
+        "⚡  Deploy Python projects\n"
+        "▦  Manage files and variables\n"
+        "◷  Monitor uptime and status\n"
+        "▤  View logs and deployment info\n"
+        "⟳  Start, stop and restart services\n\n"
+        "Choose an action below to continue.\n"
+        "━━━━━━━━━━━━━━━━━━━━"
     )
 
 
 def _compact_welcome(first: str) -> str:
+    safe_first = (first or "there").replace("\n", " ")[:48]
     return (
-        "╭━━━〔 ⚡ 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 𝐒𝐘𝐒𝐓𝐄𝐌 ⚡ 〕━━━╮\\n"
-        f"⌁ ACCESS GRANTED, {first}\\n"
-        "💻 Your bot deployment terminal is ready.\\n"
-        "⚡ Deploy • Manage • Monitor\\n"
-        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯"
+        "◈  GXHOST  ·  HOSTING\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"Welcome, {safe_first}.\n"
+        "Deploy  ·  Manage  ·  Monitor\n"
+        "Your hosting workspace is ready."
     )
-
 
 def _welcome_keyboard(expanded: bool, authenticated: bool):
     rows = [[InlineKeyboardButton(
-        "📕 COLLAPSE MESSAGE" if expanded else "📖 READ FULL MESSAGE",
+        "⌄  Show less" if expanded else "⌄  More details",
         callback_data="welcome:collapse" if expanded else "welcome:expand"
     )]]
     rows.extend((_user_keyboard() if authenticated else _auth_keyboard()).inline_keyboard)
@@ -167,6 +163,51 @@ async def _send_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await _require_subscription(update, context):
+        return
+    if _linked(update):
+        await update.effective_message.reply_text(
+            "◈  GXHOST CONTROL CENTER\nChoose a service to manage.",
+            reply_markup=_user_keyboard(),
+        )
+    else:
+        await _send_welcome(update, context)
+
+
+async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (
+        "◈  GXHOST · QUICK GUIDE\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "ACCOUNT\n"
+        "/start — Welcome and login\n"
+        "/menu — Main control menu\n"
+        "/link CODE — Link a panel account\n"
+        "/unlink — Disconnect Telegram\n\n"
+        "DEPLOYMENTS\n"
+        "/upload — Upload a .py or .zip project\n"
+        "/bots — List your deployments\n"
+        "/manage — Open interactive controls\n"
+        "/status ID — Status and uptime\n"
+        "/logs ID — Recent runtime logs\n"
+        "/files ID — List project files\n"
+        "/getfile ID PATH — Download a file\n"
+        "/startbot ID · /stopbot ID · /restartbot ID\n"
+        "/replacefile ID PATH — Replace a file\n"
+        "/deletefile ID PATH — Delete a file\n"
+        "/setvar ID KEY VALUE — Save an environment variable\n"
+        "/deletebot ID — Remove a deployment\n\n"
+        "MONITORING\n"
+        "/uptime — Website uptime monitor\n"
+        "/cancel — Cancel the current action\n\n"
+        "ADMIN\n"
+        "/pending · /approve ID · /reject ID\n"
+        "/savebots — Create a full backup\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Tip: /manage opens button-based deployment controls."
+    )
+    await update.effective_message.reply_text(text)
+
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("auth_state", None)
     context.user_data.pop("auth_mode", None)
@@ -199,11 +240,15 @@ async def _ask_username(query, context, mode: str):
 
 
 async def cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data.pop("uptime_state", None)
-    context.user_data.pop("replace_target", None)
-    context.user_data.pop("awaiting_upload", None)
-    await update.effective_message.reply_text("Cancelled. Use /uptime to reopen the monitor menu.")
-
+    for state_key in (
+        "uptime_state", "auth_state", "auth_mode", "auth_username",
+        "awaiting_upload", "replace_target",
+    ):
+        context.user_data.pop(state_key, None)
+    await update.effective_message.reply_text(
+        "✓  Current action cancelled. Use /menu to return to the control center.",
+        reply_markup=_user_keyboard() if _linked(update) else _auth_keyboard(),
+    )
 
 async def uptime_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = _linked(update)
@@ -222,6 +267,67 @@ async def uptime_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await _send_uptime_menu(update.effective_message, user)
 
+
+async def manage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open an inline control center for the linked user's deployments."""
+    user = _linked(update)
+    if not user:
+        await update.effective_message.reply_text("🔐 Please /start and login first to manage your deployments.")
+        return
+    bots = db.list_bots(user["id"])
+    if context.args and context.args[0].isdigit():
+        bot = db.get_bot(int(context.args[0]), user["id"])
+        if not bot:
+            await update.effective_message.reply_text("Bot not found or it belongs to another account.")
+            return
+        await _send_bot_manage_menu(update.effective_message, bot)
+        return
+    if not bots:
+        await update.effective_message.reply_text("You have no deployments yet. Use /upload to deploy your first bot.")
+        return
+    rows = []
+    for bot in bots[:25]:
+        status_icon = "🟢" if bot["status"] == "running" else "🟡" if bot["status"] == "pending" else "⚪"
+        rows.append([InlineKeyboardButton(f"{status_icon} {bot['name']} · ID {bot['id']}", callback_data=f"manage:open:{bot['id']}")])
+    await update.effective_message.reply_text("🖥️ *DEPLOYMENT CONTROL CENTER*\nChoose a deployment to manage:", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def _send_bot_manage_menu(message, bot):
+    raw_status = str(bot.get("status", "unknown")).lower()
+    status = {
+        "running": "🟢 ONLINE", "stopped": "⚪ STOPPED",
+        "pending": "🟠 WAITING FOR APPROVAL", "rejected": "🔴 REJECTED",
+        "setup": "🔵 READY TO CONFIGURE", "error": "🔴 ERROR",
+    }.get(raw_status, raw_status.upper())
+    rows = []
+    if raw_status == "running":
+        rows.append([
+            InlineKeyboardButton("■  Stop", callback_data=f"manage:stop:{bot['id']}"),
+            InlineKeyboardButton("⟳  Restart", callback_data=f"manage:restart:{bot['id']}"),
+        ])
+    elif raw_status not in ("pending", "rejected"):
+        rows.append([
+            InlineKeyboardButton("▶  Start", callback_data=f"manage:start:{bot['id']}"),
+            InlineKeyboardButton("⟳  Restart", callback_data=f"manage:restart:{bot['id']}"),
+        ])
+    rows.extend([
+        [InlineKeyboardButton("◷  Status & uptime", callback_data=f"manage:status:{bot['id']}"),
+         InlineKeyboardButton("▤  Logs", callback_data=f"manage:logs:{bot['id']}")],
+        [InlineKeyboardButton("▦  Files", callback_data=f"manage:files:{bot['id']}"),
+         InlineKeyboardButton("‹  All deployments", callback_data="manage:list")],
+    ])
+    text = (
+        "◈  DEPLOYMENT CONTROL\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"▣  {bot['name']}\n"
+        f"ID: {bot['id']}\n"
+        f"Status: {status}\n"
+        f"Entry: {bot.get('entry_point') or 'Not configured'}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Select an action below.\n"
+        f"Files: /files {bot['id']}  ·  Variables: /setvar {bot['id']} KEY VALUE"
+    )
+    await message.reply_text(text, reply_markup=InlineKeyboardMarkup(rows))
 
 async def pending_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = _linked(update)
@@ -383,6 +489,52 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             notify_user(int(bot["user_id"]), f"⚠️ Your bot '{bot['name']}' was rejected. Contact support if you need help.")
             await query.message.reply_text(f"❌ Rejected {bot['name']}.")
         return
+    if data.startswith("manage:"):
+        user = _linked(update)
+        if not user:
+            await query.message.reply_text("🔐 Please /start and login first.")
+            return
+        parts = data.split(":", 2)
+        action = parts[1] if len(parts) > 1 else "list"
+        if action == "list":
+            bots = db.list_bots(user["id"])
+            rows = [[InlineKeyboardButton(f"{b['name']} · ID {b['id']}", callback_data=f"manage:open:{b['id']}")] for b in bots[:25]]
+            await query.message.reply_text("🖥️ Choose a deployment:", reply_markup=InlineKeyboardMarkup(rows) if rows else None)
+            return
+        if len(parts) < 3 or not parts[2].isdigit():
+            await query.message.reply_text("Invalid deployment ID.")
+            return
+        bot = db.get_bot(int(parts[2]), user["id"])
+        if not bot:
+            await query.message.reply_text("Bot not found or access denied.")
+            return
+        if action == "open":
+            await _send_bot_manage_menu(query.message, bot)
+        elif action == "status":
+            seconds = botmanager.uptime_seconds(bot)
+            await query.message.reply_text(f"📊 {bot['name']}\nStatus: {bot['status']}\nUptime: {botmanager.format_uptime(seconds) if seconds is not None else 'Offline'}\nRestarts: {bot['restarts']}\nPID: {bot['pid'] or '-'}")
+        elif action == "logs":
+            content = botmanager.read_log(int(bot['id']), tail_lines=35) or "No logs yet."
+            await query.message.reply_text(("📜 Recent logs · " + bot['name'] + "\n\n" + content)[-3900:])
+        elif action == "files":
+            files = botmanager.list_bot_files(bot)
+            lines = [f"📁 Files · {bot['name']}"] + [f"• {f['name']} · {botmanager.human_size(f['size'])}" for f in files[:45]]
+            await query.message.reply_text("\n".join(lines)[:3900] if files else "No files found.")
+        elif action in ("start", "stop", "restart"):
+            if action == "start" and bot["status"] in ("pending", "rejected"):
+                await query.message.reply_text("⏳ This deployment needs admin approval before it can start.")
+                return
+            if action == "start":
+                ok, msg, _ = botmanager.start(bot)
+            elif action == "stop":
+                ok, msg = botmanager.stop(bot)
+            else:
+                ok, msg, _ = botmanager.restart(bot)
+            await query.message.reply_text(("✅ " if ok else "❌ ") + msg)
+            refreshed = db.get_bot(int(bot['id']), user['id'])
+            if refreshed:
+                await _send_bot_manage_menu(query.message, refreshed)
+        return
     if data.startswith("uptime:"):
         user = _linked(update)
         if not user:
@@ -457,20 +609,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "auth:signup":
         await _ask_username(query, context, "signup")
     elif data == "help":
-        await query.message.reply_text(
-            "⚡ *HOSTING HELP*\n\n"
-            "• Login or Sign Up to access your account.\n"
-            "• Use /upload, then send a `.py` or `.zip` file.\n"
-            "• Use /bots to view your bots.\n"
-            "• Use /pannel to open your hosting panel.\n"
-            "• Use /status BOT_ID, /startbot BOT_ID, "
-            "/stopbot BOT_ID, /restartbot BOT_ID.\n"
-            "• Use /logs BOT_ID and /files BOT_ID.\n"
-            "• /uptime BOT_ID, /setvar BOT_ID KEY VALUE.\n"
-            "• /replacefile BOT_ID PATH, /deletefile BOT_ID PATH, /deletebot BOT_ID.\n"
-            "• Admins: /pending, /approve BOT_ID, /reject BOT_ID.",
-            parse_mode="Markdown",
-        )
+        await help_cmd(update, context)
     elif data == "user:bots":
         await bots_cmd(update, context)
     elif data == "user:uptime":
@@ -617,18 +756,31 @@ async def unlink_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def bots_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = _linked(update)
     if not user:
-        await update.effective_message.reply_text("🔐 Please /start and Login first.")
+        await update.effective_message.reply_text("🔐 Connect your hosting account first with /start.")
         return
     bots = db.list_bots(user["id"])
     if not bots:
         await update.effective_message.reply_text(
-            "📂 Abhi koi bot upload nahi hua.\n/upload bhejo, phir .py ya .zip file send karo."
+            "◈  MY DEPLOYMENTS\n━━━━━━━━━━━━━━━━━━━━\n"
+            "No deployments yet.\nUse /upload to send a .py or .zip project.",
+            reply_markup=_user_keyboard(),
         )
         return
-    lines = [f"🤖 Your hosting bots ({len(bots)}):"]
-    lines.extend(f"{b['id']} · {b['name']} · {b['status']}" for b in bots[:40])
-    await update.effective_message.reply_text("\n".join(lines))
-
+    rows = []
+    lines = ["◈  MY DEPLOYMENTS", "━━━━━━━━━━━━━━━━━━━━"]
+    for item in bots[:25]:
+        status = str(item.get("status", "unknown")).lower()
+        marker = "🟢" if status == "running" else "🟠" if status == "pending" else "⚪"
+        lines.append(f"{marker}  {item['name']}  ·  ID {item['id']}  ·  {status.upper()}")
+        rows.append([InlineKeyboardButton(
+            f"▣  {item['name'][:28]}  ·  #{item['id']}",
+            callback_data=f"manage:open:{item['id']}",
+        )])
+    lines.append("\nSelect a deployment to open its controls.")
+    await update.effective_message.reply_text(
+        "\n".join(lines)[:3900],
+        reply_markup=InlineKeyboardMarkup(rows),
+    )
 
 async def upload_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _linked(update):
@@ -865,11 +1017,14 @@ def start_telegram_bot(flask_app) -> None:
         application = Application.builder().token(token).build()
         _BOT_APPLICATION = application
         application.add_handler(CommandHandler("start", start_cmd))
+        application.add_handler(CommandHandler("menu", menu_cmd))
+        application.add_handler(CommandHandler("help", help_cmd))
         application.add_handler(CommandHandler("pannel", pannel_cmd))
         application.add_handler(CommandHandler("panel", pannel_cmd))
         application.add_handler(CommandHandler("link", link_cmd))
         application.add_handler(CommandHandler("unlink", unlink_cmd))
         application.add_handler(CommandHandler("bots", bots_cmd))
+        application.add_handler(CommandHandler("manage", manage_cmd))
         application.add_handler(CommandHandler("upload", upload_cmd))
         application.add_handler(CommandHandler("status", status_cmd))
         application.add_handler(CommandHandler(["startbot", "stopbot", "restartbot"], control_cmd))
@@ -927,7 +1082,11 @@ def notify_admins(message: str) -> None:
     async def send_all():
         for chat_id in chat_ids:
             try:
-                await _BOT_APPLICATION.bot.send_message(chat_id=chat_id, text=message)
+                await _BOT_APPLICATION.bot.send_message(
+                    chat_id=chat_id,
+                    text="◈  GXHOST ADMIN ALERT\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
+                    disable_web_page_preview=True,
+                )
             except Exception:
                 log.exception("Could not send admin deployment alert to chat %s", chat_id)
     try:
@@ -944,7 +1103,11 @@ def notify_user(user_id: int, message: str) -> None:
     async def send_all():
         for chat_id in chats:
             try:
-                await _BOT_APPLICATION.bot.send_message(chat_id=chat_id, text=message)
+                await _BOT_APPLICATION.bot.send_message(
+                    chat_id=chat_id,
+                    text="◈  GXHOST NOTIFICATION\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
+                    disable_web_page_preview=True,
+                )
             except Exception:
                 log.exception("Could not send hosting notification to Telegram chat %s", chat_id)
     try:

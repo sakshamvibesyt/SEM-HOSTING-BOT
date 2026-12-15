@@ -59,3 +59,12 @@
 - GitHub import supports public HTTPS repositories only. Private-repository authentication, webhook-triggered updates, and in-place Git pulls are not part of this version.
 - The panel still runs uploaded bot code with the service account's permissions and does not enforce per-bot CPU/RAM quotas. One Gunicorn worker and one Render instance remain mandatory.
 - The workspace cannot test live Render, Telegram, GitHub, or MongoDB credentials. Perform a staging deployment before moving production bots.
+
+## Premium dashboard and Telegram management polish
+
+- Refined the dashboard using the existing dark navy + cyan/blue theme; no theme switch or palette replacement was introduced.
+- Added a responsive hosting overview hero, quick GitHub deployment action, clearer deployment section, deployment search, and status filters.
+- Improved deployment cards and spacing for desktop and mobile layouts, including a reduced-motion accessibility fallback.
+- Added `/manage` in Telegram: choose a deployment from inline buttons, then start/stop/restart it, inspect status and uptime, view recent logs, and list files. User ownership is checked on every callback; pending/rejected deployments cannot be started by users.
+- Existing text commands remain available (`/status`, `/startbot`, `/stopbot`, `/restartbot`, `/setvar`, `/replacefile`, `/deletefile`, `/deletebot`, `/pending`, `/approve`, `/reject`, `/savebots`).
+- Python files passed `py_compile` and all Jinja templates parsed successfully in the build workspace. This is not a live Render/Telegram integration test.

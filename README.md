@@ -275,3 +275,10 @@ Set `MONGODB_URI` and `MONGODB_DATABASE` in Render environment variables. Keep `
 - **Backups:** the MongoDB worker creates full hosting snapshots on its interval and after successful panel mutations. The file layer skips unchanged file content to reduce repeated uploads.
 
 Only use the editor, environment settings, and GitHub import for code you trust. Hosted bot code executes with the panel service account's permissions.
+
+
+## Premium dashboard controls (v2.1)
+
+The dashboard keeps the existing dark navy and cyan/blue visual theme and adds a responsive hosting overview, deployment search, and status filters. Telegram users can use `/manage` to open an inline deployment control menu for start/stop/restart, status and uptime, recent logs, and file listing. Ownership is checked for each deployment action. Existing commands and admin approval flow remain available.
+
+Before production use, test the upgrade on a staging Render service with a verified MongoDB backup and persistent disk. A syntax/template check is not a substitute for a live deployment test.
