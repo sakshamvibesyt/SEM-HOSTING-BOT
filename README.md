@@ -90,6 +90,9 @@ Signed in
 | `/logs_raw/<id>` | GET | `text/plain`, polled every 3s |
 | `/download_file/<id>/<path>` | GET | Attachment download |
 | `/delete_file/<id>/<path>` | POST | Refuses to delete the entry point |
+| `/edit_file/<id>/<path>` | GET, POST | Edit supported text/source files; saves and restarts a running bot |
+| `/variables/<id>` | GET, POST | Per-bot `.env` editor, similar to Render environment variables |
+| `/deploy_github` | GET, POST | Clone a public GitHub repository into a new bot deployment |
 | `/send_input/<id>` | POST | Writes a line to the bot's stdin |
 
 Admin
@@ -214,8 +217,8 @@ goes through a lock and WAL is enabled.
   and behaviours are matched.
 - `/admin/access` with a wrong password redirects to the gate here, whereas the
   original redirected to `/`.
-- Rename/mkdir/edit-file endpoints do not exist because none were found on the
-  original; only download and delete are implemented.
+- Rename and mkdir actions are not included yet. Text-file editing is now available
+  for supported source/config formats up to 1 MB.
 - ZIP extraction, `requirements.txt` install and `.env` loading follow the
   header the original printed (`[AUTO-INSTALL enabled]`) but were never
   observed end-to-end.
@@ -223,11 +226,11 @@ goes through a lock and WAL is enabled.
 
 ## Telegram control bot
 
-Set `TELEGRAM_BOT_TOKEN` in the hosting environment. Sign in to the web panel, open `/telegram/link`, then send `/link CODE` to the Telegram bot within 10 minutes. The linked Telegram chat can list bots, upload `.py`/`.zip` files, inspect status/files/logs, and start/stop/restart only the bots owned by that panel account. Unlink with `/unlink`.
+Set `TELEGRAM_BOT_TOKEN` in the hosting environment. Sign in to the web panel, open `/telegram/link`, then send `/link CODE` to the Telegram bot within 10 minutes. The linked Telegram chat can list bots, upload `.py`/`.zip` files, inspect status/files/logs, set environment variables, check a bot's uptime, and start/stop/restart only the bots owned by that panel account. Approval and rejection events are also sent to the linked Telegram chat. Unlink with `/unlink`.
 
-Telegram commands: `/bots`, `/upload`, `/status BOT_ID`, `/startbot BOT_ID`, `/stopbot BOT_ID`, `/restartbot BOT_ID`, `/logs BOT_ID`, `/files BOT_ID`, `/getfile BOT_ID relative/path.py`.
+Telegram commands: `/bots`, `/upload`, `/status BOT_ID`, `/uptime BOT_ID`, `/startbot BOT_ID`, `/stopbot BOT_ID`, `/restartbot BOT_ID`, `/logs BOT_ID`, `/files BOT_ID`, `/getfile BOT_ID relative/path.py`, `/setvar BOT_ID KEY VALUE`, `/replacefile BOT_ID relative/path`, `/deletefile BOT_ID relative/path`, `/deletebot BOT_ID`, `/pending`, `/approve BOT_ID`, and `/reject BOT_ID` (admin only).
 
-The Telegram bot runs in the same web-service process. Use one Gunicorn worker. This does not provide sandboxing: uploaded Python code runs with the service account's privileges. Do not expose uploads to untrusted users without adding container/user isolation and resource limits. Render Free instances sleep and have ephemeral filesystems, so they are not suitable for persistent bot hosting.
+The Telegram bot runs in the same web-service process. Use one Gunicorn worker. This does not provide sandboxing: uploaded Python code runs with the service account's privileges. Do not expose uploads to untrusted users without adding container/user isolation and resource limits. MongoDB full-hosting snapshots now include the panel database, bot files (including per-bot `.env` files), and logs. Configure `MONGODB_URI` for recovery across ephemeral redeploys. For best reliability, still mount a persistent Render disk at `data/`; MongoDB backup is a recovery layer, not a substitute for a persistent disk. Render Free instances sleep and have ephemeral filesystems, so they are not suitable for persistent bot hosting.
 
 
 ## Telegram bot login and setup
@@ -261,3 +264,14 @@ For account security, the bot attempts to delete the password message after proc
 The Render blueprint uses a paid Starter web service and a persistent disk mounted at `data/`. Do not change this service to a Free plan if you need it to remain awake. Keep one instance and one Gunicorn worker: bot subprocess supervision is currently local to that single service. Auto-recovery handles process restarts, but no single-process hosting platform can guarantee zero downtime during deploys, host maintenance, or outages. For independent uptime checks while this service is unavailable, use a separate external monitor/worker.
 
 Set `MONGODB_URI` and `MONGODB_DATABASE` in Render environment variables. Keep `DATA_DIR` pointing at the mounted persistent disk. Backups are not a substitute for the persistent disk; use `/savebots` after new bot uploads or meaningful file changes.
+
+
+## New deployment tools
+
+- **Online file editor:** open My Files and use the pencil action. Supported text files up to 1 MB can be edited in the browser. Saving a running bot automatically restarts it.
+- **Environment variables:** use Environment on a bot card to manage its private `.env` values. Saving restarts a running bot. Telegram supports `/setvar BOT_ID KEY VALUE`, `/replacefile BOT_ID relative/path`, `/deletefile BOT_ID relative/path`, `/deletebot BOT_ID`, `/pending`, `/approve BOT_ID`, and `/reject BOT_ID` (admin only).
+- **GitHub import:** Upload Bot → Connect Repository. Public GitHub repositories are cloned from their default branch and enter the normal admin approval flow. Private repository authentication and automatic webhook redeploys are not included.
+- **Bot uptime:** `/uptime BOT_ID` reports the current bot process uptime; `/uptime` without an ID continues to open website uptime monitoring.
+- **Backups:** the MongoDB worker creates full hosting snapshots on its interval and after successful panel mutations. The file layer skips unchanged file content to reduce repeated uploads.
+
+Only use the editor, environment settings, and GitHub import for code you trust. Hosted bot code executes with the panel service account's permissions.

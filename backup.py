@@ -359,9 +359,12 @@ def _backup_loop(interval: int) -> None:
         _wake.wait(interval)
         _wake.clear()
         try:
-            create_snapshot()
+            # Full snapshots include panel.db, bot source files, .env files and logs.
+            # save_new_bot_files() stores unchanged files incrementally, avoiding
+            # repeated GridFS uploads for files whose content has not changed.
+            create_full_snapshot()
         except Exception:
-            log.exception("MongoDB account backup failed; the panel will keep running and retry")
+            log.exception("MongoDB full hosting backup failed; the panel will keep running and retry")
         if _stop.is_set():
             break
 

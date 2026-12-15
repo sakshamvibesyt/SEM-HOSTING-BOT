@@ -424,20 +424,36 @@ def format_uptime(seconds: int | None) -> str:
 
 
 def _install_requirements(bot: Any, log_fh) -> None:
+    """Install dependencies only when requirements.txt content changes."""
     req = os.path.join(bot_root(bot), "requirements.txt")
     if not os.path.isfile(req):
         return
-    log_fh.write("  [pip] installing requirements.txt ...\n")
+    import hashlib
+    with open(req, "rb") as source:
+        digest = hashlib.sha256(source.read()).hexdigest()
+    marker = os.path.join(bot_root(bot), ".requirements.sha256")
+    try:
+        with open(marker, "r", encoding="ascii") as handle:
+            if handle.read().strip() == digest:
+                log_fh.write("  [pip] requirements unchanged; skipping install.\n")
+                log_fh.flush()
+                return
+    except OSError:
+        pass
+    log_fh.write("  [pip] installing changed requirements.txt ...\n")
     log_fh.flush()
     try:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--no-input", "--disable-pip-version-check", "-r", req],
-            cwd=bot_root(bot),
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            timeout=600,
-            env=_clean_env(bot),
+        result = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--no-input", "--no-cache-dir", "--disable-pip-version-check", "-r", req],
+            cwd=bot_root(bot), stdout=log_fh, stderr=subprocess.STDOUT,
+            timeout=600, env=_clean_env(bot),
         )
+        if result.returncode == 0:
+            with open(marker + ".tmp", "w", encoding="ascii") as handle:
+                handle.write(digest)
+            os.replace(marker + ".tmp", marker)
+        else:
+            log_fh.write("  [pip] dependency installation returned a non-zero exit code.\n")
     except (subprocess.TimeoutExpired, OSError) as exc:
         log_fh.write(f"  [pip] skipped: {exc}\n")
     log_fh.flush()
@@ -729,6 +745,8 @@ def list_bot_files(bot: Any) -> list[dict[str, Any]]:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d != "__pycache__"]
         for name in filenames:
+            if name in {".env", ".source_repo", ".requirements.sha256"} or name.startswith("_sc_launcher_"):
+                continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             try:

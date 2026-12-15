@@ -21,6 +21,9 @@ import os
 import re
 import time
 import secrets
+import subprocess
+import tempfile
+import shutil
 from datetime import timedelta
 from functools import wraps
 from typing import Any, Callable
@@ -425,6 +428,12 @@ def upload():
 
         bot_id = db.create_bot(user["id"], final_name, uid, dir_name)
         bot = db.get_bot(bot_id, user["id"])
+        if user["role"] != "admin":
+            try:
+                from telegram_bot import notify_admins
+                notify_admins(f"🆕 New bot deployment needs approval: {final_name} (ID {bot_id}) from {user['username']}. Review with /pending.")
+            except Exception:
+                app.logger.exception("Telegram admin approval alert failed")
         botmanager.collapse_single_dir(botmanager.bot_root(bot))
 
         entry, confidence = botmanager.detect_entry(bot)
@@ -438,9 +447,9 @@ def upload():
                 db.set_bot_status(bot_id, "setup")
                 flash("Bot approved automatically.", "success")
         else:
-            db.set_bot_status(bot_id, "setup")
+            db.set_bot_status(bot_id, "setup" if user["role"] == "admin" else "pending")
             if entry:
-                flash("Multiple scripts found — choose the entry point below.", "warning")
+                flash("Multiple scripts found — choose the entry point below. Admin approval is still required.", "warning")
             else:
                 flash("No runnable .py file found in that upload.", "error")
 
@@ -564,6 +573,147 @@ def delete_file(bot_id: int, relpath: str):
     ok, msg = botmanager.delete_file(bot, relpath)
     flash(msg, "success" if ok else "error")
     return redirect(safe_referrer(url_for("my_files")))
+
+
+@app.route("/edit_file/<int:bot_id>/<path:relpath>", methods=["GET", "POST"])
+@login_required
+def edit_file(bot_id: int, relpath: str):
+    """Edit a small text source/config file and restart a running bot safely."""
+    bot = require_bot(bot_id)
+    safe = botmanager.safe_relpath(relpath)
+    target = botmanager.file_for_download(bot, safe or "")
+    allowed = (".py", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".md", ".html", ".css", ".js")
+    if not target or not safe or not safe.lower().endswith(allowed) or os.path.basename(target).startswith("_sc_launcher_"):
+        abort(404)
+    if os.path.getsize(target) > 1024 * 1024:
+        flash("This file is larger than the 1 MB editor limit. Download and edit it locally.", "error")
+        return redirect(url_for("my_files"))
+    if request.method == "POST":
+        content = request.form.get("content", "")
+        if len(content.encode("utf-8")) > 1024 * 1024:
+            flash("File is too large for the online editor (1 MB max).", "error")
+            return redirect(url_for("edit_file", bot_id=bot_id, relpath=safe))
+        was_running = botmanager.is_running(bot_id)
+        temp_path = target + ".edit-tmp"
+        try:
+            with open(temp_path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(content)
+            os.replace(temp_path, target)
+            if was_running:
+                fresh = db.get_bot(bot_id, bot["user_id"])
+                ok, msg, _pid = botmanager.restart(fresh)
+                flash("File saved and bot restarted." if ok else f"File saved, but restart failed: {msg}", "success" if ok else "warning")
+            else:
+                flash("File saved successfully. Start the bot to apply changes.", "success")
+        except OSError as exc:
+            try: os.remove(temp_path)
+            except OSError: pass
+            flash(f"Could not save file: {exc}", "error")
+        return redirect(url_for("edit_file", bot_id=bot_id, relpath=safe))
+    try:
+        with open(target, "r", encoding="utf-8") as handle:
+            content = handle.read()
+    except UnicodeDecodeError:
+        flash("This file is not UTF-8 text and cannot be edited here.", "error")
+        return redirect(url_for("my_files"))
+    return render_template("edit_file.html", bot=bot, relpath=safe, content=content)
+
+
+@app.route("/variables/<int:bot_id>", methods=["GET", "POST"])
+@login_required
+def bot_variables(bot_id: int):
+    """Render-style per-bot environment variables stored in a private .env."""
+    bot = require_bot(bot_id)
+    env_path = os.path.join(botmanager.bot_root(bot), ".env")
+    values = {}
+    if os.path.isfile(env_path):
+        with open(env_path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line: continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                if key.startswith("export "): key = key[7:].strip()
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key): values[key] = value.strip().strip('"').strip("'")
+    if request.method == "POST":
+        keys = request.form.getlist("key[]")
+        vals = request.form.getlist("value[]")
+        clean = {}
+        for key, value in zip(keys, vals):
+            key = key.strip()
+            if not key: continue
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key):
+                flash(f"Invalid variable name: {key[:40]}", "error"); return redirect(url_for("bot_variables", bot_id=bot_id))
+            if "\n" in value or "\r" in value:
+                flash("Variable values must be a single line.", "error"); return redirect(url_for("bot_variables", bot_id=bot_id))
+            clean[key] = value.strip()
+        temp_path = env_path + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as handle:
+            for key, value in clean.items(): handle.write(f"{key}={value}\n")
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, env_path)
+        if botmanager.is_running(bot_id):
+            ok, msg, _pid = botmanager.restart(db.get_bot(bot_id, bot["user_id"]))
+            flash("Variables saved and bot restarted." if ok else f"Variables saved; restart failed: {msg}", "success" if ok else "warning")
+        else:
+            flash("Environment variables saved.", "success")
+        return redirect(url_for("bot_variables", bot_id=bot_id))
+    return render_template("variables.html", bot=bot, variables=values)
+
+
+@app.route("/deploy_github", methods=["GET", "POST"])
+@login_required
+def deploy_github():
+    """Deploy a public GitHub repository as a new bot (HTTPS only)."""
+    user = current_user()
+    if request.method == "POST":
+        repo_url = (request.form.get("repo_url") or "").strip()
+        match = re.fullmatch(r"https://github\.com/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})(?:\.git)?/?", repo_url)
+        if not match:
+            flash("Enter a public GitHub repository URL (https://github.com/owner/repo).", "error")
+            return redirect(url_for("deploy_github"))
+        owner, repo = match.group(1), match.group(2).removesuffix(".git")
+        name = (request.form.get("name") or repo)[:80]
+        if any(b["name"] == name for b in db.list_bots(user["id"])):
+            flash("A bot with that name already exists. Choose another name.", "error")
+            return redirect(url_for("deploy_github"))
+        uid = botmanager.generate_uid()
+        dir_name = uid
+        root = os.path.join(botmanager.user_root(user["id"]), dir_name)
+        os.makedirs(os.path.dirname(root), exist_ok=True)
+        try:
+            result = subprocess.run(["git", "clone", "--depth", "1", "--", f"https://github.com/{owner}/{repo}.git", root], capture_output=True, text=True, timeout=180)
+            if result.returncode != 0:
+                raise RuntimeError((result.stderr or result.stdout or "Git clone failed")[-700:])
+            shutil.rmtree(os.path.join(root, ".git"), ignore_errors=True)
+            for current, dirs, files in os.walk(root, followlinks=False):
+                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(current, d))]
+                for filename in files:
+                    candidate = os.path.join(current, filename)
+                    if os.path.islink(candidate): os.unlink(candidate)
+            with open(os.path.join(root, ".source_repo"), "w", encoding="utf-8") as handle:
+                handle.write(f"https://github.com/{owner}/{repo}\n")
+            bot_id = db.create_bot(user["id"], name, uid, dir_name)
+            bot = db.get_bot(bot_id, user["id"])
+            if user["role"] != "admin":
+                try:
+                    from telegram_bot import notify_admins
+                    notify_admins(f"🆕 GitHub deployment needs approval: {name} (ID {bot_id}) from {user['username']}. Review with /pending.")
+                except Exception:
+                    app.logger.exception("Telegram GitHub approval alert failed")
+            entry, confidence = botmanager.detect_entry(bot)
+            if entry and confidence in ("exact", "single"):
+                db.set_entry_point(bot_id, entry, "pending" if user["role"] != "admin" else "setup")
+            else:
+                db.set_bot_status(bot_id, "setup" if user["role"] == "admin" else "pending")
+            flash(f"GitHub repository imported: {name}. " + ("Waiting for admin approval." if user["role"] != "admin" else "Choose the entry point if needed."), "success")
+            return redirect(url_for("setup", bot_id=bot_id) if not entry or confidence not in ("exact", "single") else url_for("dashboard"))
+        except Exception as exc:
+            shutil.rmtree(root, ignore_errors=True)
+            app.logger.exception("GitHub deployment failed")
+            flash(f"GitHub deploy failed: {str(exc)[:500]}", "error")
+            return redirect(url_for("deploy_github"))
+    return render_template("deploy_github.html")
 
 
 # ------------------------------------------------------------- bot control
@@ -866,6 +1016,11 @@ def admin_approve_bot(bot_id: int):
         flash("Bot has no entry point yet — the owner must run setup first.", "error")
         return redirect(url_for("admin_panel"))
     db.set_bot_status(bot_id, "setup")
+    try:
+        from telegram_bot import notify_user
+        notify_user(int(bot["user_id"]), f"✅ Your bot '{bot['name']}' has been approved! You can now start it from your hosting panel or Telegram using /startbot {bot_id}.")
+    except Exception:
+        app.logger.exception("Approval Telegram notification failed")
     flash(f"Approved: {bot['name']}.", "success")
     return redirect(safe_referrer(url_for("admin_panel")))
 
@@ -880,6 +1035,11 @@ def admin_reject_bot(bot_id: int):
         return redirect(url_for("admin_panel"))
     botmanager.stop(bot)
     db.set_bot_status(bot_id, "rejected")
+    try:
+        from telegram_bot import notify_user
+        notify_user(int(bot["user_id"]), f"⚠️ Your bot '{bot['name']}' was not approved. Please review the project and contact hosting support if needed.")
+    except Exception:
+        app.logger.exception("Rejection Telegram notification failed")
     flash(f"Rejected: {bot['name']}.", "success")
     return redirect(safe_referrer(url_for("admin_panel")))
 

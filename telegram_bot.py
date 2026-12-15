@@ -21,6 +21,8 @@ import backup
 
 log = logging.getLogger(__name__)
 _APP = None
+_BOT_APPLICATION = None
+_BOT_LOOP = None
 _MAX_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "20")) * 1024 * 1024
 PANEL_URL = os.environ.get("PANEL_URL", "https://sem-hosting-bot.onrender.com/").strip()
 WELCOME_VIDEO_URL = os.environ.get("WELCOME_VIDEO_URL", "").strip()
@@ -198,6 +200,8 @@ async def _ask_username(query, context, mode: str):
 
 async def cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("uptime_state", None)
+    context.user_data.pop("replace_target", None)
+    context.user_data.pop("awaiting_upload", None)
     await update.effective_message.reply_text("Cancelled. Use /uptime to reopen the monitor menu.")
 
 
@@ -206,7 +210,89 @@ async def uptime_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user:
         await update.effective_message.reply_text("🔐 Please /start and Login first to manage uptime monitors.")
         return
+    if context.args and context.args[0].isdigit():
+        bot = db.get_bot(int(context.args[0]), user["id"])
+        if not bot:
+            await update.effective_message.reply_text("Bot not found."); return
+        seconds = botmanager.uptime_seconds(bot)
+        await update.effective_message.reply_text(
+            f"⏱ *{bot['name']}*\nStatus: *{bot['status'].upper()}*\n"
+            f"Uptime: *{botmanager.format_uptime(seconds) if seconds is not None else 'Offline'}*\n"
+            f"Restarts: *{bot['restarts']}*\nBot ID: `{bot['id']}`", parse_mode="Markdown")
+        return
     await _send_uptime_menu(update.effective_message, user)
+
+
+async def pending_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    owner_ok = str(update.effective_user.id if update.effective_user else "") == OWNER_ID
+    if not owner_ok and (not user or user["role"] != "admin"):
+        await update.effective_message.reply_text("⛔ Admin only command."); return
+    pending = [item for item in db.pending_bots() if item["status"] == "pending"]
+    if not pending:
+        await update.effective_message.reply_text("✅ No bots are waiting for approval."); return
+    lines = ["🛡️ PENDING DEPLOYMENTS", ""]
+    rows = []
+    for bot in pending[:20]:
+        lines.append(f"• {bot['name']} · {bot['username']} · ID {bot['id']} · entry: {bot['entry_point'] or 'not selected'}")
+        if bot["entry_point"]:
+            rows.append([InlineKeyboardButton(f"✅ Approve {bot['id']}", callback_data=f"admin:approve:{bot['id']}"), InlineKeyboardButton(f"❌ Reject {bot['id']}", callback_data=f"admin:reject:{bot['id']}")])
+    await update.effective_message.reply_text("\n".join(lines)[:3900], reply_markup=InlineKeyboardMarkup(rows) if rows else None)
+
+
+async def approve_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    owner_ok = str(update.effective_user.id if update.effective_user else "") == OWNER_ID
+    if not owner_ok and (not user or user["role"] != "admin"):
+        await update.effective_message.reply_text("⛔ Admin only command."); return
+    if not context.args or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Usage: /approve BOT_ID"); return
+    bot = db.get_bot(int(context.args[0]))
+    if not bot or not bot["entry_point"]:
+        await update.effective_message.reply_text("Bot not found or entry point not configured."); return
+    db.set_bot_status(int(bot["id"]), "setup")
+    notify_user(int(bot["user_id"]), f"✅ Your bot '{bot['name']}' has been approved. You can now start it.")
+    await update.effective_message.reply_text(f"✅ Approved: {bot['name']} (ID {bot['id']}).")
+
+
+async def reject_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    owner_ok = str(update.effective_user.id if update.effective_user else "") == OWNER_ID
+    if not owner_ok and (not user or user["role"] != "admin"):
+        await update.effective_message.reply_text("⛔ Admin only command."); return
+    if not context.args or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Usage: /reject BOT_ID"); return
+    bot = db.get_bot(int(context.args[0]))
+    if not bot:
+        await update.effective_message.reply_text("Bot not found."); return
+    botmanager.stop(bot); db.set_bot_status(int(bot["id"]), "rejected")
+    notify_user(int(bot["user_id"]), f"⚠️ Your bot '{bot['name']}' was rejected. Please review it and contact support.")
+    await update.effective_message.reply_text(f"❌ Rejected: {bot['name']} (ID {bot['id']}).")
+
+
+async def setvar_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    if not user or len(context.args) < 3 or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Usage: /setvar BOT_ID KEY VALUE (link your account first)"); return
+    bot = db.get_bot(int(context.args[0]), user["id"])
+    key = context.args[1]
+    if not bot or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", key):
+        await update.effective_message.reply_text("Bot not found or invalid variable name."); return
+    path = os.path.join(botmanager.bot_root(bot), ".env")
+    values = {}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if "=" in line and not line.lstrip().startswith("#"):
+                    k, v = line.rstrip("\r\n").split("=", 1); values[k] = v
+    values[key] = " ".join(context.args[2:]).replace("\n", " ").replace("\r", " ")
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        for k, v in values.items(): fh.write(f"{k}={v}\n")
+    os.chmod(path + ".tmp", 0o600); os.replace(path + ".tmp", path)
+    restarted = ""
+    if botmanager.is_running(bot["id"]):
+        ok, msg, _ = botmanager.restart(bot); restarted = " Bot restarted." if ok else f" Saved, restart failed: {msg}"
+    await update.effective_message.reply_text(f"✅ Variable {key} saved.{restarted}")
 
 
 async def _send_uptime_menu(message, user):
@@ -278,6 +364,25 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer("Please join @drama_fonts first.", show_alert=True)
         return
     await query.answer()
+    if data.startswith("admin:"):
+        user = _linked(update)
+        owner_ok = str(update.effective_user.id if update.effective_user else "") == OWNER_ID
+        if not owner_ok and (not user or user["role"] != "admin"):
+            await query.message.reply_text("⛔ Admin only."); return
+        _, action, raw_id = data.split(":", 2)
+        if not raw_id.isdigit(): return
+        bot = db.get_bot(int(raw_id))
+        if not bot:
+            await query.message.reply_text("Bot not found."); return
+        if action == "approve" and bot["entry_point"]:
+            db.set_bot_status(int(raw_id), "setup")
+            notify_user(int(bot["user_id"]), f"✅ Your bot '{bot['name']}' has been approved.")
+            await query.message.reply_text(f"✅ Approved {bot['name']}.")
+        elif action == "reject":
+            botmanager.stop(bot); db.set_bot_status(int(raw_id), "rejected")
+            notify_user(int(bot["user_id"]), f"⚠️ Your bot '{bot['name']}' was rejected. Contact support if you need help.")
+            await query.message.reply_text(f"❌ Rejected {bot['name']}.")
+        return
     if data.startswith("uptime:"):
         user = _linked(update)
         if not user:
@@ -360,7 +465,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "• Use /pannel to open your hosting panel.\n"
             "• Use /status BOT_ID, /startbot BOT_ID, "
             "/stopbot BOT_ID, /restartbot BOT_ID.\n"
-            "• Use /logs BOT_ID and /files BOT_ID.",
+            "• Use /logs BOT_ID and /files BOT_ID.\n"
+            "• /uptime BOT_ID, /setvar BOT_ID KEY VALUE.\n"
+            "• /replacefile BOT_ID PATH, /deletefile BOT_ID PATH, /deletebot BOT_ID.\n"
+            "• Admins: /pending, /approve BOT_ID, /reject BOT_ID.",
             parse_mode="Markdown",
         )
     elif data == "user:bots":
@@ -541,8 +649,27 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user:
         await update.effective_message.reply_text("🔐 Please /start and Login first.")
         return
+    replace_target = context.user_data.pop("replace_target", None)
+    if replace_target:
+        bot = db.get_bot(int(replace_target["bot_id"]), user["id"])
+        target = botmanager.file_for_download(bot, replace_target["path"]) if bot else None
+        if not target or os.path.basename(target).startswith("_sc_launcher_"):
+            await update.effective_message.reply_text("❌ Target file is no longer available."); return
+        if doc.file_size and doc.file_size > _MAX_BYTES:
+            await update.effective_message.reply_text("❌ Replacement exceeds the upload limit."); return
+        tg_file = await doc.get_file(); payload = await tg_file.download_as_bytearray()
+        if len(payload) > _MAX_BYTES:
+            await update.effective_message.reply_text("❌ Replacement exceeds the upload limit."); return
+        temp_path = target + ".telegram-tmp"
+        with open(temp_path, "wb") as output: output.write(payload)
+        os.replace(temp_path, target)
+        restarted = ""
+        if botmanager.is_running(bot["id"]):
+            ok, msg, _pid = botmanager.restart(bot); restarted = " Bot restarted." if ok else f" Restart failed: {msg}"
+        await update.effective_message.reply_text(f"✅ File replaced: {replace_target['path']}.{restarted}")
+        return
     if not context.user_data.get("awaiting_upload"):
-        await update.effective_message.reply_text("Send /upload before attaching a bot file.")
+        await update.effective_message.reply_text("Send /upload or /replacefile before attaching a file.")
         return
     context.user_data["awaiting_upload"] = False
     filename = doc.file_name or ""
@@ -579,8 +706,10 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 db.set_bot_status(bot_id, "setup")
             status = "setup" if user["role"] == "admin" else "pending (admin approval required)"
         else:
-            db.set_bot_status(bot_id, "setup")
-            status = "setup required — choose entry file on website"
+            db.set_bot_status(bot_id, "setup" if user["role"] == "admin" else "pending")
+            status = "setup required — choose entry file on website; admin approval required"
+        if user["role"] != "admin":
+            notify_admins(f"🆕 New bot deployment needs approval: {final_name} (ID {bot_id}) from {user['username']}. Review with /pending.")
         await update.effective_message.reply_text(
             f"✅ *Upload Complete!*\n\nID: `{bot_id}`\nName: {final_name}\n"
             f"Entry file: {entry or 'Not detected'}\nStatus: {status}\n\n"
@@ -593,6 +722,41 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as exc:
         log.exception("Telegram upload failed")
         await update.effective_message.reply_text(f"❌ Upload failed: {str(exc)[:250]}")
+
+
+async def replacefile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    if not user or len(context.args) < 2 or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Usage: /replacefile BOT_ID relative/path.py"); return
+    bot = db.get_bot(int(context.args[0]), user["id"])
+    relpath = " ".join(context.args[1:])
+    target = botmanager.file_for_download(bot, relpath) if bot else None
+    if not target or os.path.basename(target).startswith("_sc_launcher_"):
+        await update.effective_message.reply_text("Bot/file not found or path is not editable."); return
+    context.user_data["replace_target"] = {"bot_id": int(bot["id"]), "path": relpath}
+    await update.effective_message.reply_text(f"📎 Send the replacement file for `{relpath}` now. Send /cancel to stop.", parse_mode="Markdown")
+
+
+async def deletefile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    if not user or len(context.args) < 2 or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Usage: /deletefile BOT_ID relative/path"); return
+    bot = db.get_bot(int(context.args[0]), user["id"])
+    if not bot:
+        await update.effective_message.reply_text("Bot not found."); return
+    ok, msg = botmanager.delete_file(bot, " ".join(context.args[1:]))
+    await update.effective_message.reply_text(("✅ " if ok else "⚠️ ") + msg)
+
+
+async def deletebot_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = _linked(update)
+    if not user or len(context.args) != 1 or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Usage: /deletebot BOT_ID"); return
+    bot = db.get_bot(int(context.args[0]), user["id"])
+    if not bot:
+        await update.effective_message.reply_text("Bot not found."); return
+    ok, msg = botmanager.delete(bot)
+    await update.effective_message.reply_text(("🗑️ " if ok else "⚠️ ") + msg)
 
 
 async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -696,7 +860,10 @@ def start_telegram_bot(flask_app) -> None:
     db.init_telegram_tables()
 
     async def runner():
+        global _BOT_APPLICATION, _BOT_LOOP
+        _BOT_LOOP = asyncio.get_running_loop()
         application = Application.builder().token(token).build()
+        _BOT_APPLICATION = application
         application.add_handler(CommandHandler("start", start_cmd))
         application.add_handler(CommandHandler("pannel", pannel_cmd))
         application.add_handler(CommandHandler("panel", pannel_cmd))
@@ -710,6 +877,13 @@ def start_telegram_bot(flask_app) -> None:
         application.add_handler(CommandHandler("files", files_cmd))
         application.add_handler(CommandHandler("getfile", getfile_cmd))
         application.add_handler(CommandHandler("uptime", uptime_cmd))
+        application.add_handler(CommandHandler("setvar", setvar_cmd))
+        application.add_handler(CommandHandler("pending", pending_cmd))
+        application.add_handler(CommandHandler("approve", approve_cmd))
+        application.add_handler(CommandHandler("reject", reject_cmd))
+        application.add_handler(CommandHandler("replacefile", replacefile_cmd))
+        application.add_handler(CommandHandler("deletefile", deletefile_cmd))
+        application.add_handler(CommandHandler("deletebot", deletebot_cmd))
         application.add_handler(CommandHandler("savebots", savebots_cmd))
         application.add_handler(CommandHandler("cancel", cancel_cmd))
         application.add_handler(CallbackQueryHandler(callback_handler))
@@ -735,3 +909,45 @@ def start_telegram_bot(flask_app) -> None:
     thread = threading.Thread(target=thread_main, name="gxhost-telegram", daemon=True)
     thread.start()
     _APP = thread
+
+
+def notify_admins(message: str) -> None:
+    """Send new-deployment review alerts to linked admins and configured owner."""
+    if _BOT_APPLICATION is None or _BOT_LOOP is None:
+        return
+    chat_ids = set()
+    try:
+        for account in db.list_users():
+            if account["role"] == "admin":
+                chat_ids.update(db.linked_chat_ids(int(account["id"])))
+    except Exception:
+        log.exception("Could not resolve linked admin chats")
+    if OWNER_ID.isdigit():
+        chat_ids.add(int(OWNER_ID))
+    async def send_all():
+        for chat_id in chat_ids:
+            try:
+                await _BOT_APPLICATION.bot.send_message(chat_id=chat_id, text=message)
+            except Exception:
+                log.exception("Could not send admin deployment alert to chat %s", chat_id)
+    try:
+        asyncio.run_coroutine_threadsafe(send_all(), _BOT_LOOP)
+    except Exception:
+        log.exception("Could not queue admin deployment alert")
+
+
+def notify_user(user_id: int, message: str) -> None:
+    """Queue a Telegram message to a linked panel user, if the bot is online."""
+    if _BOT_APPLICATION is None or _BOT_LOOP is None:
+        return
+    chats = db.linked_chat_ids(user_id)
+    async def send_all():
+        for chat_id in chats:
+            try:
+                await _BOT_APPLICATION.bot.send_message(chat_id=chat_id, text=message)
+            except Exception:
+                log.exception("Could not send hosting notification to Telegram chat %s", chat_id)
+    try:
+        asyncio.run_coroutine_threadsafe(send_all(), _BOT_LOOP)
+    except Exception:
+        log.exception("Could not queue Telegram hosting notification")

@@ -41,3 +41,21 @@
 - The page refreshes every 30 seconds and includes a manual Check Now action.
 - No MongoDB URI, credentials, hostname, or topology details are sent to the browser.
 - Database size is not represented as Atlas quota/free disk; Atlas plan quota remains available in the Atlas console only.
+
+
+## Premium hosting controls
+
+- Added browser-based editing for supported UTF-8 text files up to 1 MB. Saving a running bot automatically restarts it.
+- Added per-bot Render-style environment variable management using a private `.env` file; changes restart running bots.
+- Added public GitHub repository import through the upload page. Imported projects follow the existing setup and admin approval flow.
+- Added Telegram `/uptime BOT_ID`, `/setvar`, `/replacefile`, `/deletefile`, `/deletebot`, `/pending`, `/approve`, and `/reject` commands. Approval/rejection updates are sent to linked Telegram accounts.
+- Changed scheduled and mutation-triggered MongoDB backups to verified full-hosting snapshots. Bot files (including hidden `.env` and metadata files) are saved incrementally by SHA-256; logs and the SQLite database are included in each full snapshot.
+- Dependency installation is skipped when a bot's `requirements.txt` content has not changed, reducing repeated pip work on restart.
+
+## Operational notes
+
+- MongoDB backup stores per-bot `.env` files, which may contain API keys and tokens. Restrict MongoDB access and never share the connection string.
+- A persistent Render disk mounted at `data/` remains the recommended primary storage. MongoDB is the recovery layer for lost/ephemeral filesystems.
+- GitHub import supports public HTTPS repositories only. Private-repository authentication, webhook-triggered updates, and in-place Git pulls are not part of this version.
+- The panel still runs uploaded bot code with the service account's permissions and does not enforce per-bot CPU/RAM quotas. One Gunicorn worker and one Render instance remain mandatory.
+- The workspace cannot test live Render, Telegram, GitHub, or MongoDB credentials. Perform a staging deployment before moving production bots.
