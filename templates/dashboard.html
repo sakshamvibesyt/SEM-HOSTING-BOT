@@ -28,8 +28,21 @@
             </div>
         </div>
 
-        <div class="content-area">
+        <div class="content-area dashboard-content">
             {{ flash_messages() }}
+
+            <section class="welcome-panel">
+                <div class="welcome-copy">
+                    <div class="eyebrow"><span class="eyebrow-pulse"></span> HOSTING CONTROL CENTER</div>
+                    <h2>Everything you host, <span>under control.</span></h2>
+                    <p>Deploy, monitor and manage your projects from one secure workspace.</p>
+                </div>
+                <div class="welcome-actions">
+                    <a href="{{ url_for('deploy_github') }}" class="btn btn-secondary"><i class="fab fa-github"></i> Deploy from GitHub</a>
+                    <a href="{{ url_for('upload') }}" class="btn btn-primary"><i class="fas fa-cloud-upload-alt"></i> New deployment</a>
+                </div>
+                <div class="welcome-orb" aria-hidden="true"></div>
+            </section>
 
             <div class="stats-grid">
                 <div class="stat-card">
@@ -54,11 +67,21 @@
                 </div>
             </div>
 
+            <section class="deployments-section">
+                <div class="section-heading">
+                    <div><div class="section-kicker">YOUR WORKSPACE</div><h2>Deployments <span class="section-count">{{ counts.total }}</span></h2><p>Manage runtime, files, variables and deployment activity.</p></div>
+                    <div class="deployment-tools">
+                        <label class="deployment-search"><i class="fas fa-search"></i><input id="botSearch" type="search" placeholder="Search deployments..." autocomplete="off" aria-label="Search deployments"></label>
+                        <select id="statusFilter" class="status-filter" aria-label="Filter deployments">
+                            <option value="all">All statuses</option><option value="running">Running</option><option value="pending">Pending</option><option value="stopped">Stopped</option><option value="setup">Setup</option><option value="rejected">Rejected</option>
+                        </select>
+                    </div>
+                </div>
             {% if cards %}
-            <div class="bots-grid">
+            <div class="bots-grid" id="botsGrid">
                 {% for card in cards %}
                 {% set bot = card.bot %}
-                <div class="bot-card" id="bot-card-{{ bot['id'] }}">
+                <div class="bot-card" id="bot-card-{{ bot['id'] }}" data-name="{{ bot['name']|lower }}" data-uid="{{ bot['uid']|lower }}" data-status="{{ bot['status']|lower }}">
                     <div class="bot-card-header">
                         <div class="bot-info">
                             <h3>{{ bot['name'] }}</h3>
@@ -121,15 +144,15 @@
 
                     <div class="bot-actions">
                         {% if bot['status'] == 'running' %}
-                        <button class="btn btn-danger btn-sm" id="btn-stop-{{ bot['id'] }}" onclick="controlBot({{ bot['id'] }}, 'stop')"><i class="fas fa-stop"></i> Stop</button>
+                        <button class="btn btn-danger btn-sm" id="btn-stop-{{ bot['id'] }}" onclick="controlBot(event, {{ bot['id'] }}, 'stop')"><i class="fas fa-stop"></i> Stop</button>
                         {% elif bot['status'] == 'pending' %}
                         <button class="btn btn-secondary btn-sm" disabled title="An admin must approve this bot before it can run"><i class="fas fa-hourglass-half"></i> Awaiting Approval</button>
                         {% elif bot['status'] == 'rejected' %}
                         <button class="btn btn-secondary btn-sm" disabled title="This bot was rejected. Update it and resubmit."><i class="fas fa-ban"></i> Rejected</button>
                         {% else %}
-                        <button class="btn btn-success btn-sm" id="btn-start-{{ bot['id'] }}" onclick="controlBot({{ bot['id'] }}, 'start')"><i class="fas fa-play"></i> Start</button>
+                        <button class="btn btn-success btn-sm" id="btn-start-{{ bot['id'] }}" onclick="controlBot(event, {{ bot['id'] }}, 'start')"><i class="fas fa-play"></i> Start</button>
                         {% endif %}
-                        <button class="btn btn-secondary btn-sm" onclick="controlBot({{ bot['id'] }}, 'restart')"><i class="fas fa-redo"></i> Restart</button>
+                        <button class="btn btn-secondary btn-sm" onclick="controlBot(event, {{ bot['id'] }}, 'restart')"><i class="fas fa-redo"></i> Restart</button>
                         <button class="btn btn-secondary btn-sm" onclick="toggleConsole({{ bot['id'] }})"><i class="fas fa-terminal"></i> Console</button>
                         <a class="btn btn-secondary btn-sm" href="{{ url_for('my_files') }}"><i class="fas fa-folder-open"></i> Files</a>
                         <a class="btn btn-secondary btn-sm" href="{{ url_for('bot_variables', bot_id=bot['id']) }}"><i class="fas fa-sliders-h"></i> Variables</a>
@@ -141,6 +164,7 @@
                 </div>
                 {% endfor %}
             </div>
+            <div class="no-filter-results" id="noFilterResults" hidden><i class="fas fa-filter"></i><strong>No matching deployments</strong><span>Try another name or status filter.</span></div>
             {% else %}
             <div class="card" style="background: var(--bg-card); border: 1px dashed var(--border-color); border-radius: var(--radius-md); padding: 40px; text-align: center;">
                 <div class="empty-state">
@@ -151,6 +175,7 @@
                 </div>
             </div>
             {% endif %}
+            </section>
         </div>
     </main>
 </div>
@@ -205,8 +230,8 @@ function toggleConsoleAuto(botId) {
     }
 }
 
-async function controlBot(botId, action) {
-    const btn = event.target.closest('button');
+async function controlBot(ev, botId, action) {
+    const btn = ev.currentTarget || ev.target.closest('button');
     const originalHTML = btn.innerHTML;
     btn.innerHTML = '<div class="spinner"></div>';
     btn.disabled = true;
@@ -245,6 +270,27 @@ async function deleteBot(botId) {
         showToast('error', 'Network error');
     }
 }
+
+function filterDeployments() {
+    const query = (document.getElementById('botSearch')?.value || '').trim().toLowerCase();
+    const status = document.getElementById('statusFilter')?.value || 'all';
+    const cards = Array.from(document.querySelectorAll('.bot-card'));
+    let visible = 0;
+    cards.forEach(card => {
+        const matchesText = (card.dataset.name || '').includes(query) || (card.dataset.uid || '').includes(query);
+        const matchesStatus = status === 'all' || card.dataset.status === status;
+        const show = matchesText && matchesStatus;
+        card.hidden = !show;
+        if (show) visible++;
+    });
+    const empty = document.getElementById('noFilterResults');
+    if (empty) empty.hidden = visible !== 0 || cards.length === 0;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('botSearch')?.addEventListener('input', filterDeployments);
+    document.getElementById('statusFilter')?.addEventListener('change', filterDeployments);
+});
 
 function showToast(type, message) {
     let container = document.querySelector('.flash-container');
