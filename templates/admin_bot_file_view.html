@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sidebar with context %}
+{% block title %}File Preview - {{ panel_name }}{% endblock %}
+{% block body %}<div class="app-container">{{ sidebar('admin') }}<main class="main-content" style="flex:1;height:100vh;overflow-y:auto;"><div class="top-bar"><h1 class="page-title">File <span>Preview</span></h1><a class="btn btn-secondary" href="{{ url_for('admin_bot_files', bot_id=bot['id']) }}">Back</a></div><div class="content-area"><div class="card"><div class="card-body"><h3>{{ path }}</h3><p>Size: {{ size|human_size }}</p><pre style="white-space:pre-wrap;overflow:auto;max-height:75vh;background:var(--bg-card);padding:14px;border-radius:8px;">{{ content }}</pre></div></div></div></main></div>{% endblock %}

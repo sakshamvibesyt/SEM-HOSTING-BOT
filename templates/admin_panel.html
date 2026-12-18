@@ -45,6 +45,21 @@
                     <div class="stat-value">{{ counts.pending }}</div>
                     <div class="stat-label">Needs Review</div>
                 </div>
+                <div class="stat-card">
+                    <div class="stat-icon red"><i class="fas fa-triangle-exclamation"></i></div>
+                    <div class="stat-value">{{ bots|selectattr('status', 'equalto', 'failed')|list|length }}</div>
+                    <div class="stat-label">Failed Bots</div>
+                </div>
+            </div>
+
+            <div class="card fade-in" style="margin-bottom:20px;">
+                <div class="card-header"><div class="card-title">Server Health</div></div>
+                <div class="card-body"><div class="stats-grid">
+                    <div class="stat-card"><div class="stat-value">{{ server.memory.used_percent if server.memory.used_percent is not none else 'N/A' }}{% if server.memory.used_percent is not none %}%{% endif %}</div><div class="stat-label">RAM Used</div></div>
+                    <div class="stat-card"><div class="stat-value">{{ server.disk_used|human_size }}</div><div class="stat-label">Disk Used / {{ server.disk_total|human_size }}</div></div>
+                    <div class="stat-card"><div class="stat-value">{{ server.process_count if server.process_count is not none else 'N/A' }}</div><div class="stat-label">System Processes</div></div>
+                    <div class="stat-card"><div class="stat-value">{{ server.python }}</div><div class="stat-label">Python Runtime</div></div>
+                </div><p style="color:var(--text-secondary);font-size:12px;">Disk and memory readings describe the Render container, not guaranteed per-bot resource reservations. Load average: {{ server.load if server.load else 'Not available' }}.</p></div>
             </div>
 
             <div class="card fade-in">
@@ -76,7 +91,7 @@
                 <div class="card-body" style="padding: 0; overflow-x: auto;">
                     <table class="data-table">
                         <thead>
-                            <tr><th>ID</th><th>Username</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+                            <tr><th>ID</th><th>Username</th><th>Role</th><th>Status</th><th>Premium</th><th>Created</th><th>Actions</th></tr>
                         </thead>
                         <tbody>
                             {% for user in users %}
@@ -85,8 +100,14 @@
                                 <td>{{ user['username'] }}</td>
                                 <td>{{ user['role'] }}</td>
                                 <td>{{ 'Banned' if user['is_banned'] else 'Active' }}</td>
+                                <td>{% set sub = subscriptions.get(user['id']) %}{{ sub['expires_at'] if sub and sub['active'] else 'Inactive' }}</td>
                                 <td>{{ user['created_at'] }}</td>
                                 <td>
+                                    {% if user['role'] != 'admin' %}
+                                    <form method="POST" action="{{ url_for('admin_promote_user', user_id=user['id']) }}" style="display:inline;" onsubmit="return confirm('Grant admin access to {{ user['username'] }}?');">
+                                        <button class="btn btn-secondary btn-sm">Make Admin</button>
+                                    </form>
+                                    {% endif %}
                                     <form method="POST" action="{{ url_for('admin_ban_user', user_id=user['id']) }}" style="display:inline;">
                                         <button class="btn btn-{{ 'success' if user['is_banned'] else 'secondary' }} btn-sm">
                                             <i class="fas fa-{{ 'unlock' if user['is_banned'] else 'ban' }}"></i>
@@ -107,6 +128,18 @@
             </div>
 
             <div class="card fade-in" style="margin-top: 20px;">
+                <div class="card-header"><div class="card-title">Premium Requests</div></div>
+                <div class="card-body" style="padding:0;overflow-x:auto;">
+                    <table class="data-table"><thead><tr><th>User</th><th>Request note</th><th>Requested</th><th>Decision</th></tr></thead><tbody>
+                    {% for req in premium_requests %}<tr><td>{{ req['username'] }}</td><td>{{ req['note'] or '—' }}</td><td>{{ req['created_at'] }}</td><td>
+                    <form method="POST" action="{{ url_for('admin_review_premium', request_id=req['id'], action='approve') }}" style="display:inline;"><label style="font-size:11px;">Days <input type="number" name="days" value="30" min="1" max="3650" style="width:64px;"></label><button class="btn btn-success btn-sm">Approve</button></form>
+                    <form method="POST" action="{{ url_for('admin_review_premium', request_id=req['id'], action='reject') }}" style="display:inline;"><button class="btn btn-danger btn-sm">Reject</button></form>
+                    </td></tr>{% else %}<tr><td colspan="4" style="text-align:center;">No pending premium requests.</td></tr>{% endfor %}
+                    </tbody></table>
+                </div>
+            </div>
+
+            <div class="card fade-in" style="margin-top: 20px;">
                 <div class="card-header"><div class="card-title">Bots</div></div>
                 <div class="card-body" style="padding: 0; overflow-x: auto;">
                     <table class="data-table">
@@ -123,6 +156,7 @@
                                 <td>{{ badge(bot['status']) }}</td>
                                 <td>{{ bot['restarts'] }}</td>
                                 <td style="white-space: nowrap;">
+                                    <a class="btn btn-secondary btn-sm" href="{{ url_for('admin_bot_files', bot_id=bot['id']) }}" title="Inspect project files"><i class="fas fa-folder-open"></i></a>
                                     <form method="POST" action="{{ url_for('admin_approve_bot', bot_id=bot['id']) }}" style="display:inline;">
                                         <button class="btn btn-success btn-sm" title="Approve"><i class="fas fa-check"></i></button>
                                     </form>

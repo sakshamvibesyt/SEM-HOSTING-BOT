@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "_macros.html" import flash_messages, sidebar with context %}
+{% block title %}Premium - {{ panel_name }}{% endblock %}
+{% block body %}
+<div class="app-container">{{ sidebar('premium') }}<main class="main-content" style="flex:1;height:100vh;overflow-y:auto;">
+<div class="top-bar"><div class="top-bar-left"><h1 class="page-title">Premium <span>Hosting</span></h1></div><div class="top-actions"><a class="btn btn-secondary" href="{{ url_for('dashboard') }}">Dashboard</a></div></div>
+<div class="content-area">{{ flash_messages() }}
+<div class="card" style="max-width:760px;margin:auto;"><div class="card-header"><div class="card-title">Single Bot Premium</div></div><div class="card-body">
+<p>Premium approval is handled manually by the hosting owner. Approved accounts can host one bot. Your project files remain stored when a subscription expires, but its bot is suspended.</p>
+{% if subscription and subscription['active'] %}<p><strong>Expiry:</strong> {{ subscription['expires_at'] }}</p>{% else %}<p><strong>Status:</strong> Not active</p>{% endif %}
+{% if requests %}<p><strong>Latest request:</strong> {{ requests[0]['status']|upper }} · {{ requests[0]['created_at'] }}</p>{% endif %}
+<form method="POST"><div class="form-group"><label class="form-label">Payment reference / note (optional)</label><textarea class="form-input" name="note" maxlength="500" rows="3" placeholder="Payment reference or message to owner"></textarea></div><button class="btn btn-primary" type="submit">Request Premium Approval</button></form>
+<p style="margin-top:18px;">Need help? <a href="{{ support_url }}" target="_blank" rel="noopener">Contact support</a></p>
+<p><a href="{{ updates_url }}" target="_blank" rel="noopener">Updates channel</a> · <a href="{{ owner_url }}" target="_blank" rel="noopener">Owner</a></p>
+</div></div></div></main></div>
+{% endblock %}

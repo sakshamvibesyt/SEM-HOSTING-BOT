@@ -14,7 +14,7 @@
 {% endmacro %}
 
 {% macro badge(status) %}
-<span class="badge badge-{{ {'running': 'running', 'stopped': 'stopped', 'pending': 'pending', 'setup': 'setup', 'rejected': 'rejected'}.get(status, 'stopped') }}">
+<span class="badge badge-{{ {'running': 'running', 'stopped': 'stopped', 'pending': 'pending', 'setup': 'setup', 'rejected': 'rejected', 'failed': 'rejected'}.get(status, 'stopped') }}">
     <span class="badge-dot"></span> {{ status|upper }}
 </span>
 {% endmacro %}
@@ -47,6 +47,11 @@
         <a href="{{ url_for('uptime_page') }}" class="nav-item {{ 'active' if active == 'uptime' }}">
             <i class="fas fa-heartbeat"></i> <span>Uptime Monitor</span>
         </a>
+        {% if current_user['role'] != 'admin' %}
+        <a href="{{ url_for('premium_page') }}" class="nav-item {{ 'active' if active == 'premium' }}">
+            <i class="fas fa-crown"></i> <span>Premium Hosting</span>
+        </a>
+        {% endif %}
         {% if is_admin %}
         <div class="nav-section-title">Admin</div>
         <a href="{{ url_for('admin_panel') }}" class="nav-item {{ 'active' if active == 'admin' }}">
@@ -65,6 +70,7 @@
                 <div class="user-name">{{ current_user['username'] }}</div>
                 <div class="user-role">{{ 'Admin' if current_user['role'] == 'admin' else 'User' }}</div>
             </div>
+            <a href="{{ updates_url }}" class="support-btn" title="Updates" target="_blank" rel="noopener noreferrer"><i class="fas fa-bullhorn"></i></a>
             <a href="{{ support_url }}" class="support-btn" title="Support" target="_blank" rel="noopener noreferrer"><i class="fas fa-headset"></i></a>
             <a href="{{ url_for('logout') }}" class="logout-btn" title="Logout"><i class="fas fa-sign-out-alt"></i></a>
         </div>

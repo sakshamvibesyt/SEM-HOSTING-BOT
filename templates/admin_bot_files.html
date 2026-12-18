@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "_macros.html" import flash_messages, sidebar with context %}
+{% block title %}Inspect {{ bot['name'] }} - {{ panel_name }}{% endblock %}
+{% block body %}
+<div class="app-container">{{ sidebar('admin') }}<main class="main-content" style="flex:1;height:100vh;overflow-y:auto;">
+<div class="top-bar"><div class="top-bar-left"><h1 class="page-title">Project <span>Inspection</span></h1></div><div class="top-actions"><a class="btn btn-secondary" href="{{ url_for('admin_panel') }}">Back to Admin</a></div></div>
+<div class="content-area">{{ flash_messages() }}
+<div class="card"><div class="card-body"><h2>{{ bot['name'] }}</h2><p>Owner: {{ bot['username'] if bot.keys() and 'username' in bot.keys() else bot['user_id'] }} · ID: {{ bot['id'] }} · Total files: {{ files|length }} · Size: {{ total_size|human_size }}</p><p>Static scan: <strong>{{ security|upper }}</strong>{% if findings %} — {{ findings|join(', ') }}{% endif %}</p><small>Static scans are heuristic warnings, not proof that code is safe.</small></div></div>
+<div class="card" style="margin-top:18px;"><div class="card-header"><div class="card-title">Project files</div></div><div class="card-body" style="overflow-x:auto;"><table class="data-table"><thead><tr><th>File</th><th>Size</th><th>Modified</th><th>Action</th></tr></thead><tbody>{% for file in files %}<tr><td>{{ file['name'] }}</td><td>{{ file['size']|human_size }}</td><td>{{ file['modified'] }}</td><td>{% if file.get('is_sensitive') %}<span>Masked</span>{% else %}<a class="btn btn-secondary btn-sm" href="{{ url_for('admin_bot_file_view', bot_id=bot['id'], path=file['name']) }}">Preview</a>{% endif %}</td></tr>{% else %}<tr><td colspan="4">No files found.</td></tr>{% endfor %}</tbody></table></div></div>
+</div></main></div>{% endblock %}

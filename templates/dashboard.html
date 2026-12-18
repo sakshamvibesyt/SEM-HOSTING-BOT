@@ -25,6 +25,9 @@
                 <a href="{{ url_for('telegram_link') }}" class="btn btn-secondary">
                     <i class="fab fa-telegram"></i> <span>Link Telegram</span>
                 </a>
+                {% if current_user['role'] != 'admin' %}
+                <a href="{{ url_for('premium_page') }}" class="btn btn-secondary"><i class="fas fa-crown"></i> <span>Premium</span></a>
+                {% endif %}
             </div>
         </div>
 
@@ -73,7 +76,7 @@
                     <div class="deployment-tools">
                         <label class="deployment-search"><i class="fas fa-search"></i><input id="botSearch" type="search" placeholder="Search deployments..." autocomplete="off" aria-label="Search deployments"></label>
                         <select id="statusFilter" class="status-filter" aria-label="Filter deployments">
-                            <option value="all">All statuses</option><option value="running">Running</option><option value="pending">Pending</option><option value="stopped">Stopped</option><option value="setup">Setup</option><option value="rejected">Rejected</option>
+                            <option value="all">All statuses</option><option value="running">Running</option><option value="pending">Pending</option><option value="stopped">Stopped</option><option value="setup">Setup</option><option value="rejected">Rejected</option><option value="failed">Failed</option>
                         </select>
                     </div>
                 </div>
@@ -87,7 +90,7 @@
                             <h3>{{ bot['name'] }}</h3>
                             <div class="bot-uid">{{ bot['uid'] }}</div>
                         </div>
-                        <span class="badge badge-{{ {'running': 'running', 'stopped': 'stopped', 'pending': 'pending', 'setup': 'setup', 'rejected': 'rejected'}.get(bot['status'], 'stopped') }}" id="status-{{ bot['id'] }}">
+                        <span class="badge badge-{{ {'running': 'running', 'stopped': 'stopped', 'pending': 'pending', 'setup': 'setup', 'rejected': 'rejected', 'failed': 'rejected'}.get(bot['status'], 'stopped') }}" id="status-{{ bot['id'] }}">
                             <span class="badge-dot"></span> {{ bot['status']|upper }}
                         </span>
                     </div>
