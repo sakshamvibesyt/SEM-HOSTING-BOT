@@ -11,9 +11,9 @@ services:
   - type: web
     name: gx-bot-hosting
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 240
     healthCheckPath: /ping
     numInstances: 1
     envVars:
@@ -27,9 +27,19 @@ services:
         value: data
       - key: MAX_UPLOAD_MB
         value: "20"
+      - key: MAX_EXTRACTED_MB
+        value: "100"
+      - key: MAX_USER_BOTS
+        value: "1"
+      - key: MAX_USER_STORAGE_MB
+        value: "50"
+      - key: MAX_TOTAL_STORAGE_MB
+        value: "500"
       - key: MONITOR_INTERVAL
         value: "3"
       - key: AUTO_RECOVER_BOTS
+        value: "1"
+      - key: AUTO_RESTART_BOTS
         value: "1"
       - key: MAX_UPTIME_MONITORS_PER_USER
         value: "20"
@@ -49,15 +59,11 @@ services:
         value: "https://sem-hosting-bot.onrender.com/"
       - key: WELCOME_VIDEO_URL
         sync: false
-      - key: UPDATES_URL
-        sync: false
-      - key: SUPPORT_URL
-        sync: false
       - key: OWNER_USERNAME
-        value: "drama_404x"
+        value: "Drama_God7"
+      - key: UPDATES_URL
+        value: "https://t.me/DramaxAbout"
+      - key: SUPPORT_URL
+        value: "https://t.me/+XinwhTorHMQ5MjJh"
       - key: OWNER_ID
         value: "9282845729"
-    disk:
-      name: gx-data
-      mountPath: /opt/render/project/src/data
-      sizeGB: 1

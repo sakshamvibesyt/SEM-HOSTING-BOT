@@ -684,3 +684,39 @@ def restore_assets_if_missing(data_dir: str) -> bool:
     except Exception:
         log.exception("Incremental bot-file restore failed")
     return any_restored
+
+
+def sync_accounts_to_mongo() -> bool:
+    """Mirror account records and password hashes to MongoDB (never plaintext)."""
+    uri, db_name = _settings()
+    if not uri:
+        return False
+    from pymongo import MongoClient, UpdateOne
+    import db as panel_db
+    client = MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
+    try:
+        client.admin.command("ping")
+        collection = client[db_name]["hosting_users"]
+        operations = []
+        for user in panel_db.list_users():
+            operations.append(UpdateOne(
+                {"local_user_id": int(user["id"])},
+                {"$set": {
+                    "local_user_id": int(user["id"]),
+                    "username": user["username"],
+                    "password_hash": user["password_hash"],
+                    "role": user["role"],
+                    "is_banned": bool(user["is_banned"]),
+                    "created_at": user["created_at"],
+                    "synced_at": datetime.now(timezone.utc),
+                }},
+                upsert=True,
+            ))
+        if operations:
+            collection.bulk_write(operations, ordered=False)
+        collection.create_index("local_user_id", unique=True)
+        active_ids = [int(user["id"]) for user in panel_db.list_users()]
+        collection.delete_many({"local_user_id": {"$nin": active_ids}})
+        return True
+    finally:
+        client.close()

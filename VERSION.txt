@@ -1,1 +1,1 @@
-2.2-telegram-ui\n
+3.0-sem-hosting-pro

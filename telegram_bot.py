@@ -783,8 +783,15 @@ async def bots_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def upload_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not _linked(update):
+    user = _linked(update)
+    if not user:
         await update.effective_message.reply_text("🔐 Please /start and Login first.")
+        return
+    if not db.is_owner_account(int(user["id"])) and not db.has_active_premium(int(user["id"])):
+        await update.effective_message.reply_text("💎 Premium approval is required. Open the hosting panel and submit a request from Premium Hosting.")
+        return
+    if not db.is_owner_account(int(user["id"])) and db.stats(int(user["id"]))["total"] >= int(os.environ.get("MAX_USER_BOTS", "1")):
+        await update.effective_message.reply_text("Your plan allows one hosted bot. Delete your existing bot before uploading another.")
         return
     context.user_data["awaiting_upload"] = True
     await update.effective_message.reply_text(
@@ -823,6 +830,10 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.user_data.get("awaiting_upload"):
         await update.effective_message.reply_text("Send /upload or /replacefile before attaching a file.")
         return
+    if not db.is_owner_account(int(user["id"])) and (not db.has_active_premium(int(user["id"])) or db.stats(int(user["id"]))["total"] >= int(os.environ.get("MAX_USER_BOTS", "1"))):
+        context.user_data["awaiting_upload"] = False
+        await update.effective_message.reply_text("Premium is required and your plan allows one bot. Please check /premium in the hosting panel.")
+        return
     context.user_data["awaiting_upload"] = False
     filename = doc.file_name or ""
     if not filename.lower().endswith((".py", ".zip")):
@@ -854,13 +865,13 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         entry, confidence = botmanager.detect_entry(bot)
         if entry and confidence in ("exact", "single"):
             db.set_entry_point(bot_id, entry, "pending")
-            if user["role"] == "admin":
+            if db.is_owner_account(int(user["id"])):
                 db.set_bot_status(bot_id, "setup")
-            status = "setup" if user["role"] == "admin" else "pending (admin approval required)"
+            status = "setup" if db.is_owner_account(int(user["id"])) else "pending (admin approval required)"
         else:
-            db.set_bot_status(bot_id, "setup" if user["role"] == "admin" else "pending")
+            db.set_bot_status(bot_id, "setup" if db.is_owner_account(int(user["id"])) else "pending")
             status = "setup required — choose entry file on website; admin approval required"
-        if user["role"] != "admin":
+        if not db.is_owner_account(int(user["id"])):
             notify_admins(f"🆕 New bot deployment needs approval: {final_name} (ID {bot_id}) from {user['username']}. Review with /pending.")
         await update.effective_message.reply_text(
             f"✅ *Upload Complete!*\n\nID: `{bot_id}`\nName: {final_name}\n"
@@ -1000,6 +1011,21 @@ async def getfile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_document(document=fh, filename=os.path.basename(target))
 
 
+async def premium_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "💎 Premium hosting is manually approved. Submit your request from the hosting panel.",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open Premium Hosting", url=PANEL_URL.rstrip("/") + "/premium")]]),
+    )
+
+
+async def support_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    support = os.environ.get("SUPPORT_URL", "https://t.me/+XinwhTorHMQ5MjJh")
+    updates = os.environ.get("UPDATES_URL", "https://t.me/DramaxAbout")
+    await update.effective_message.reply_text(
+        "🛟 SEM Hosting Support\nSupport group: " + support + "\nUpdates: " + updates
+    )
+
+
 def start_telegram_bot(flask_app) -> None:
     """Start polling in a daemon thread when TELEGRAM_BOT_TOKEN is configured."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
@@ -1026,6 +1052,8 @@ def start_telegram_bot(flask_app) -> None:
         application.add_handler(CommandHandler("bots", bots_cmd))
         application.add_handler(CommandHandler("manage", manage_cmd))
         application.add_handler(CommandHandler("upload", upload_cmd))
+        application.add_handler(CommandHandler("premium", premium_cmd))
+        application.add_handler(CommandHandler("support", support_cmd))
         application.add_handler(CommandHandler("status", status_cmd))
         application.add_handler(CommandHandler(["startbot", "stopbot", "restartbot"], control_cmd))
         application.add_handler(CommandHandler("logs", logs_cmd))

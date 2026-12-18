@@ -19,6 +19,7 @@ from __future__ import annotations
 import atexit
 import os
 import re
+import platform
 import time
 import secrets
 import subprocess
@@ -94,6 +95,10 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 
 db.init(os.path.join(DATA_DIR, "panel.db"))
 db.init_telegram_tables()
+try:
+    backup.sync_accounts_to_mongo()
+except Exception:
+    app.logger.warning("MongoDB account mirror unavailable; local account DB remains active", exc_info=True)
 botmanager.configure(
     data_dir=DATA_DIR,
     max_upload_mb=int(os.environ.get("MAX_UPLOAD_MB", "20")),
@@ -212,7 +217,7 @@ def admin_unlocked() -> bool:
     user = current_user()
     if user is None:
         return False
-    if user["role"] == "admin":
+    if db.is_owner_account(int(user["id"])):
         return True
     return bool(session.get("admin_unlocked"))
 
@@ -241,7 +246,9 @@ def inject_globals() -> dict[str, Any]:
         "is_admin": admin_unlocked() if user else False,
         "panel_name": os.environ.get("PANEL_NAME", "『 𝐃𝐑Λ𝐌Λ 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆"),
         "panel_tagline": os.environ.get("PANEL_TAGLINE", "SECURE BOT HOSTING"),
-        "support_url": os.environ.get("SUPPORT_URL", "https://t.me/drama_404x"),
+        "support_url": os.environ.get("SUPPORT_URL", "https://t.me/+XinwhTorHMQ5MjJh"),
+        "updates_url": os.environ.get("UPDATES_URL", "https://t.me/DramaxAbout"),
+        "owner_url": "https://t.me/Drama_God7",
     }
 
 
@@ -266,6 +273,7 @@ def _status_class(status: str) -> str:
         "pending": "badge-pending",
         "setup": "badge-setup",
         "rejected": "badge-rejected",
+        "failed": "badge-rejected",
     }.get(status, "badge-stopped")
 
 
@@ -310,6 +318,10 @@ def register():
         if not USERNAME_RE.match(username):
             flash("Username must be 3-32 characters (letters, numbers, . _ -).", "error")
             return redirect(url_for("register"))
+        reserved_owner = (os.environ.get("OWNER_USERNAME") or "Drama_God7").strip().lstrip("@").casefold()
+        if username.casefold() == reserved_owner:
+            flash("This username is reserved for the hosting owner. Contact support.", "error")
+            return redirect(url_for("register"))
         if len(password) < 6:
             flash("Password must be at least 6 characters.", "error")
             return redirect(url_for("register"))
@@ -322,6 +334,10 @@ def register():
             flash("Could not create the account. Try another username.", "error")
             return redirect(url_for("register"))
 
+        try:
+            backup.sync_accounts_to_mongo()
+        except Exception:
+            app.logger.exception("MongoDB account mirror sync failed after registration")
         session.clear()
         session["uid"] = user_id
         flash(f"Welcome back, {username}!", "success")
@@ -391,6 +407,12 @@ def dashboard():
 @login_required
 def upload():
     user = current_user()
+    if not db.is_owner_account(int(user["id"])) and not db.has_active_premium(int(user["id"])):
+        flash("Premium is required to host a bot. Submit a premium request first.", "warning")
+        return redirect(url_for("premium_page"))
+    if not db.is_owner_account(int(user["id"])) and db.stats(int(user["id"]))["total"] >= int(os.environ.get("MAX_USER_BOTS", "1")):
+        flash("Your plan allows one hosted bot. Delete the existing bot before adding another.", "warning")
+        return redirect(url_for("dashboard"))
     if request.method == "POST":
         file = request.files.get("file")
         if file is None or not file.filename:
@@ -428,7 +450,7 @@ def upload():
 
         bot_id = db.create_bot(user["id"], final_name, uid, dir_name)
         bot = db.get_bot(bot_id, user["id"])
-        if user["role"] != "admin":
+        if not db.is_owner_account(int(user["id"])):
             try:
                 from telegram_bot import notify_admins
                 notify_admins(f"🆕 New bot deployment needs approval: {final_name} (ID {bot_id}) from {user['username']}. Review with /pending.")
@@ -443,11 +465,11 @@ def upload():
             db.set_entry_point(bot_id, entry, "pending")
             flash(f"Entry point detected: {entry}", "success")
             # Admins skip the manual approval queue.
-            if user["role"] == "admin":
+            if db.is_owner_account(int(user["id"])):
                 db.set_bot_status(bot_id, "setup")
                 flash("Bot approved automatically.", "success")
         else:
-            db.set_bot_status(bot_id, "setup" if user["role"] == "admin" else "pending")
+            db.set_bot_status(bot_id, "setup" if db.is_owner_account(int(user["id"])) else "pending")
             if entry:
                 flash("Multiple scripts found — choose the entry point below. Admin approval is still required.", "warning")
             else:
@@ -666,6 +688,12 @@ def bot_variables(bot_id: int):
 def deploy_github():
     """Deploy a public GitHub repository as a new bot (HTTPS only)."""
     user = current_user()
+    if not db.is_owner_account(int(user["id"])) and not db.has_active_premium(int(user["id"])):
+        flash("Premium is required to host a bot.", "warning")
+        return redirect(url_for("premium_page"))
+    if not db.is_owner_account(int(user["id"])) and db.stats(int(user["id"]))["total"] >= int(os.environ.get("MAX_USER_BOTS", "1")):
+        flash("Your plan allows one hosted bot.", "warning")
+        return redirect(url_for("dashboard"))
     if request.method == "POST":
         repo_url = (request.form.get("repo_url") or "").strip()
         match = re.fullmatch(r"https://github\.com/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})(?:\.git)?/?", repo_url)
@@ -693,9 +721,12 @@ def deploy_github():
                     if os.path.islink(candidate): os.unlink(candidate)
             with open(os.path.join(root, ".source_repo"), "w", encoding="utf-8") as handle:
                 handle.write(f"https://github.com/{owner}/{repo}\n")
+            allowed, reason = botmanager.check_storage_quota(int(user["id"]), root)
+            if not allowed:
+                raise ValueError(reason)
             bot_id = db.create_bot(user["id"], name, uid, dir_name)
             bot = db.get_bot(bot_id, user["id"])
-            if user["role"] != "admin":
+            if not db.is_owner_account(int(user["id"])):
                 try:
                     from telegram_bot import notify_admins
                     notify_admins(f"🆕 GitHub deployment needs approval: {name} (ID {bot_id}) from {user['username']}. Review with /pending.")
@@ -703,10 +734,10 @@ def deploy_github():
                     app.logger.exception("Telegram GitHub approval alert failed")
             entry, confidence = botmanager.detect_entry(bot)
             if entry and confidence in ("exact", "single"):
-                db.set_entry_point(bot_id, entry, "pending" if user["role"] != "admin" else "setup")
+                db.set_entry_point(bot_id, entry, "pending" if not db.is_owner_account(int(user["id"])) else "setup")
             else:
-                db.set_bot_status(bot_id, "setup" if user["role"] == "admin" else "pending")
-            flash(f"GitHub repository imported: {name}. " + ("Waiting for admin approval." if user["role"] != "admin" else "Choose the entry point if needed."), "success")
+                db.set_bot_status(bot_id, "setup" if db.is_owner_account(int(user["id"])) else "pending")
+            flash(f"GitHub repository imported: {name}. " + ("Waiting for admin approval." if not db.is_owner_account(int(user["id"])) else "Choose the entry point if needed."), "success")
             return redirect(url_for("setup", bot_id=bot_id) if not entry or confidence not in ("exact", "single") else url_for("dashboard"))
         except Exception as exc:
             shutil.rmtree(root, ignore_errors=True)
@@ -793,7 +824,8 @@ def mongodb_health_api():
 @login_required
 def uptime_page():
     user = current_user()
-    monitors = db.list_uptime_monitors(None if user["role"] == "admin" else user["id"])
+    owner_access = db.is_owner_account(int(user["id"]))
+    monitors = db.list_uptime_monitors(None if owner_access else user["id"])
     cards = []
     for monitor in monitors:
         item = dict(monitor)
@@ -801,7 +833,7 @@ def uptime_page():
         item["checks"] = db.recent_uptime_checks(int(monitor["id"]), 12)
         cards.append(item)
     mongo = backup.mongo_stats()
-    return render_template("uptime.html", monitors=cards, mongo=mongo, is_admin=user["role"] == "admin", users=db.list_users() if user["role"] == "admin" else [])
+    return render_template("uptime.html", monitors=cards, mongo=mongo, is_admin=owner_access, users=db.list_users() if owner_access else [])
 
 @app.post("/uptime/add")
 @login_required
@@ -812,7 +844,7 @@ def uptime_add():
         url = validate_public_url(request.form.get("url", ""))
         name = (request.form.get("name") or url)[:80]
         target_user_id = int(request.form.get("user_id") or user["id"])
-        if user["role"] != "admin":
+        if not db.is_owner_account(int(user["id"])):
             target_user_id = int(user["id"])
         elif db.get_user(target_user_id) is None:
             raise ValueError("Selected client account was not found.")
@@ -831,7 +863,7 @@ def uptime_add():
 @login_required
 def uptime_delete(monitor_id):
     user = current_user()
-    deleted = db.delete_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    deleted = db.delete_uptime_monitor(monitor_id, None if db.is_owner_account(int(user["id"])) else user["id"])
     flash("Monitor deleted." if deleted else "Monitor not found.", "success" if deleted else "error")
     return redirect(url_for("uptime_page"))
 
@@ -839,7 +871,7 @@ def uptime_delete(monitor_id):
 @login_required
 def uptime_toggle(monitor_id):
     user = current_user()
-    monitor = db.get_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    monitor = db.get_uptime_monitor(monitor_id, None if db.is_owner_account(int(user["id"])) else user["id"])
     if not monitor:
         abort(404)
     db.set_uptime_enabled(monitor_id, int(monitor["user_id"]), not bool(monitor["enabled"]))
@@ -849,7 +881,7 @@ def uptime_toggle(monitor_id):
 @login_required
 def uptime_check_now(monitor_id):
     user = current_user()
-    monitor = db.get_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    monitor = db.get_uptime_monitor(monitor_id, None if db.is_owner_account(int(user["id"])) else user["id"])
     if not monitor:
         abort(404)
     result = uptime_monitor.check_monitor(monitor_id)
@@ -860,7 +892,7 @@ def uptime_check_now(monitor_id):
 @login_required
 def uptime_template(monitor_id):
     user = current_user()
-    monitor = db.get_uptime_monitor(monitor_id, None if user["role"] == "admin" else user["id"])
+    monitor = db.get_uptime_monitor(monitor_id, None if db.is_owner_account(int(user["id"])) else user["id"])
     if not monitor:
         abort(404)
     db.update_uptime_template(monitor_id, int(monitor["user_id"]), request.form.get("alert_template", ""))
@@ -871,7 +903,7 @@ def uptime_template(monitor_id):
 @login_required
 def savebots_route():
     user = current_user()
-    if user["role"] != "admin":
+    if not db.is_owner_account(int(user["id"])):
         abort(403)
     try:
         result = backup.create_full_snapshot()
@@ -882,6 +914,106 @@ def savebots_route():
         app.logger.exception("/savebots failed")
         flash("Backup failed: " + str(exc)[:220], "error")
     return redirect(url_for("uptime_page"))
+
+# --------------------------------------------------------------- premium
+
+@app.route("/premium", methods=["GET", "POST"])
+@login_required
+def premium_page():
+    user = current_user()
+    if db.is_owner_account(int(user["id"])):
+        return redirect(url_for("dashboard"))
+    if request.method == "POST":
+        existing = [r for r in db.list_premium_requests("pending") if int(r["user_id"]) == int(user["id"])]
+        if existing:
+            flash("Your premium request is already awaiting owner review.", "warning")
+        else:
+            db.create_premium_request(int(user["id"]), (request.form.get("note") or "").strip())
+            try:
+                from telegram_bot import notify_admins
+                notify_admins(f"💎 Premium request from {user['username']} (user ID {user['id']}). Review it in the admin panel.")
+            except Exception:
+                app.logger.exception("Premium request notification failed")
+            flash("Premium request submitted. The owner will review it manually.", "success")
+        return redirect(url_for("premium_page"))
+    user_requests = [r for r in db.list_premium_requests() if int(r["user_id"]) == int(user["id"])]
+    return render_template("premium.html", subscription=db.get_subscription(int(user["id"])), requests=user_requests)
+
+
+@app.get("/admin/bot/<int:bot_id>/files")
+@login_required
+@admin_required
+def admin_bot_files(bot_id: int):
+    bot = db.get_bot(bot_id)
+    if bot is None:
+        abort(404)
+    files = botmanager.list_bot_files(bot)
+    for item in files:
+        leaf = os.path.basename(item["name"]).lower()
+        item["is_sensitive"] = leaf.startswith(".env") or leaf in {"id_rsa", "id_ed25519", "credentials.json"} or leaf.endswith((".pem", ".key")) or "secret" in leaf
+    # Show the existence/size of .env to the owner, but never expose its values.
+    env_path = os.path.join(botmanager.bot_root(bot), ".env")
+    if os.path.isfile(env_path):
+        env_stat = os.stat(env_path)
+        files.append({"name": ".env (secrets masked)", "size": env_stat.st_size, "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(env_stat.st_mtime)), "is_py": False, "is_entry": False, "is_sensitive": True})
+    security, findings = botmanager.scan_security(bot)
+    total = sum(int(item["size"]) for item in files)
+    return render_template("admin_bot_files.html", bot=bot, files=files, total_size=total, security=security, findings=findings)
+
+
+@app.get("/admin/bot/<int:bot_id>/view")
+@login_required
+@admin_required
+def admin_bot_file_view(bot_id: int):
+    bot = db.get_bot(bot_id)
+    if bot is None:
+        abort(404)
+    relpath = botmanager.safe_relpath(request.args.get("path", ""))
+    target = botmanager.resolve_inside(botmanager.bot_root(bot), relpath) if relpath else None
+    if not target or not os.path.isfile(target):
+        abort(404)
+    leaf = os.path.basename(target).lower()
+    if leaf.startswith(".env") or leaf in {"id_rsa", "id_ed25519", "credentials.json"} or leaf.endswith((".pem", ".key")) or "secret" in leaf:
+        abort(403)
+    try:
+        size = os.path.getsize(target)
+        if size > 128 * 1024:
+            return render_template("admin_bot_file_view.html", bot=bot, path=relpath, content="File is larger than 128 KB; preview disabled.", size=size, binary=False)
+        with open(target, "rb") as handle:
+            raw = handle.read(128 * 1024)
+        if b"\x00" in raw:
+            return render_template("admin_bot_file_view.html", bot=bot, path=relpath, content="Binary file; preview disabled.", size=size, binary=True)
+        content = raw.decode("utf-8", "replace")
+    except OSError:
+        abort(404)
+    return render_template("admin_bot_file_view.html", bot=bot, path=relpath, content=content, size=size, binary=False)
+
+
+@app.post("/admin/premium/<int:request_id>/<action>")
+@login_required
+@admin_required
+def admin_review_premium(request_id: int, action: str):
+    if action not in ("approve", "reject"):
+        abort(404)
+    try:
+        days = int(request.form.get("days", "30"))
+    except ValueError:
+        days = 30
+    ok = db.review_premium_request(request_id, int(current_user()["id"]), action == "approve", days)
+    if ok:
+        flash("Premium request " + ("approved." if action == "approve" else "rejected."), "success")
+        try:
+            # Find request owner from the joined request list for notification.
+            req = next((r for r in db.list_premium_requests() if int(r["id"]) == request_id), None)
+            if req:
+                from telegram_bot import notify_user
+                notify_user(int(req["user_id"]), "💎 Your premium request was " + ("approved. Hosting is now enabled." if action == "approve" else "rejected. Please contact support."))
+        except Exception:
+            app.logger.exception("Premium review notification failed")
+    else:
+        flash("Request not found or already reviewed.", "error")
+    return redirect(url_for("admin_panel"))
+
 
 # ------------------------------------------------------------------- admin
 
@@ -924,6 +1056,37 @@ def admin_lock():
     return redirect(url_for("dashboard"))
 
 
+def _server_metrics() -> dict[str, Any]:
+    disk = shutil.disk_usage(DATA_DIR)
+    memory = {"total": None, "available": None, "used_percent": None}
+    try:
+        values = {}
+        with open("/proc/meminfo", "r", encoding="ascii") as handle:
+            for line in handle:
+                key, _, raw = line.partition(":")
+                if key in {"MemTotal", "MemAvailable"}:
+                    values[key] = int(raw.strip().split()[0]) * 1024
+        if values.get("MemTotal"):
+            total = values["MemTotal"]
+            available = values.get("MemAvailable", 0)
+            memory = {"total": total, "available": available, "used_percent": round((total - available) / total * 100, 1)}
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        load = os.getloadavg()
+    except (AttributeError, OSError):
+        load = None
+    try:
+        process_count = len(os.listdir("/proc"))
+    except OSError:
+        process_count = None
+    return {
+        "disk_total": disk.total, "disk_used": disk.used, "disk_free": disk.free,
+        "memory": memory, "load": load, "process_count": process_count,
+        "python": platform.python_version(), "bots": len(db.list_all_bots()),
+    }
+
+
 @app.get("/admin/panel")
 @login_required
 @admin_required
@@ -933,7 +1096,8 @@ def admin_panel():
     counts = {"users": len(users), "bots": len(bots)}
     counts["running"] = sum(1 for b in bots if b["status"] == "running")
     counts["pending"] = sum(1 for b in bots if b["status"] in ("pending", "rejected"))
-    return render_template("admin_panel.html", users=users, bots=bots, counts=counts)
+    premium_requests = db.list_premium_requests("pending")
+    return render_template("admin_panel.html", users=users, bots=bots, counts=counts, premium_requests=premium_requests, subscriptions={int(u["id"]): db.get_subscription(int(u["id"])) for u in users}, server=_server_metrics())
 
 
 @app.post("/admin/create_user")
@@ -955,6 +1119,10 @@ def admin_create_user():
         return redirect(url_for("admin_panel"))
 
     if db.create_user(username, password, role):
+        try:
+            backup.sync_accounts_to_mongo()
+        except Exception:
+            app.logger.exception("MongoDB account mirror sync failed after admin creation")
         flash(f"User created: {username} ({role}).", "success")
     else:
         flash("Could not create the user.", "error")
@@ -979,7 +1147,28 @@ def admin_delete_user(user_id: int):
 
     shutil.rmtree(botmanager.user_root(user_id), ignore_errors=True)
     db.delete_user(user_id)
+    try:
+        backup.sync_accounts_to_mongo()
+    except Exception:
+        app.logger.exception("MongoDB account mirror sync failed after deletion")
     flash(f"User deleted: {target['username']}.", "success")
+    return redirect(url_for("admin_panel"))
+
+
+@app.post("/admin/promote_user/<int:user_id>")
+@login_required
+@admin_required
+def admin_promote_user(user_id: int):
+    target = db.get_user(user_id)
+    if target is None:
+        flash("User not found.", "error")
+    else:
+        db.set_user_role(user_id, "admin")
+        try:
+            backup.sync_accounts_to_mongo()
+        except Exception:
+            app.logger.exception("MongoDB account mirror sync failed after role promotion")
+        flash(f"Admin privileges granted to {target['username']}.", "success")
     return redirect(url_for("admin_panel"))
 
 
@@ -997,6 +1186,10 @@ def admin_ban_user(user_id: int):
         return redirect(url_for("admin_panel"))
     banned = not bool(target["is_banned"])
     db.set_user_banned(user_id, banned)
+    try:
+        backup.sync_accounts_to_mongo()
+    except Exception:
+        app.logger.exception("MongoDB account mirror sync failed after ban change")
     if banned:
         for bot in db.list_bots(user_id):
             botmanager.stop(bot)

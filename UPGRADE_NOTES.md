@@ -68,3 +68,14 @@
 - Added `/manage` in Telegram: choose a deployment from inline buttons, then start/stop/restart it, inspect status and uptime, view recent logs, and list files. User ownership is checked on every callback; pending/rejected deployments cannot be started by users.
 - Existing text commands remain available (`/status`, `/startbot`, `/stopbot`, `/restartbot`, `/setvar`, `/replacefile`, `/deletefile`, `/deletebot`, `/pending`, `/approve`, `/reject`, `/savebots`).
 - Python files passed `py_compile` and all Jinja templates parsed successfully in the build workspace. This is not a live Render/Telegram integration test.
+
+
+## 3.0 SEM Hosting Pro
+
+- Added manually reviewed premium requests, subscription expiry and one-bot quota for normal users.
+- Added owner-wide project file inspection with bounded text preview and masked secret files.
+- Added MongoDB `hosting_users` mirror for usernames and password hashes (no plaintext passwords).
+- Added per-bot virtual environments and serialized dependency installation; failed installs block process launch.
+- Added per-user/global storage caps and ZIP expansion/file-count limits.
+- Added admin server health summary and Telegram `/premium` and `/support` commands.
+- Render blueprint now matches the stated Free plan and omits Persistent Disk; this is not a 24/7 production configuration.

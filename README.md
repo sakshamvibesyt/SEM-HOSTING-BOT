@@ -1,4 +1,4 @@
-# GX Bot Hosting
+# SEM Hosting Pro
 
 A Flask panel for uploading and running Python chat bots, built to match the
 layout and behaviour of `gxserverx.onrender.com`: same routes, same JSON
@@ -47,16 +47,21 @@ All settings are environment variables (`.env` is read at startup).
 | `FLASK_SECRET_KEY` | random per boot | Session signing key. **Must be set in production** or every restart logs everyone out. |
 | `ADMIN_PASSWORD` | empty | Password for the `/admin` gate. Empty means the gate is disabled for non-admin roles. |
 | `DATA_DIR` | `data` | Root for uploads, logs and the SQLite file. |
-| `MAX_UPLOAD_MB` | `20` | Upload size cap. |
+| `MAX_UPLOAD_MB` | `20` | Compressed upload size cap. |
+| `MAX_EXTRACTED_MB` | `100` | Maximum expanded ZIP size. |
+| `MAX_USER_BOTS` | `1` | Premium user's bot quota. |
+| `MAX_USER_STORAGE_MB` | `50` | Per-user project storage cap. |
+| `MAX_TOTAL_STORAGE_MB` | `500` | Total project storage cap across the service. |
 | `MAX_LOG_MB` | `5` | A bot's log is rotated to `.1` once it passes this size. |
 | `MONITOR_INTERVAL` | `3` | Seconds between child-process liveness checks. |
 | `COOKIE_SECURE` | `0` | Set to `1` when served over HTTPS. |
 | `INHERIT_ENV` | `0` | `1` lets bots inherit the panel's environment instead of a clean one. |
 | `TELEGRAM_BOT_TOKEN` | empty | Optional Telegram control bot token from @BotFather. |
-| `MONGODB_URI` | empty | MongoDB Atlas connection string for GridFS file backups and snapshots. |
+| `MONGODB_URI` | empty | MongoDB Atlas connection string for `hosting_users` account mirror and GridFS file backups/snapshots. |
 | `MONGODB_DATABASE` | `gx_hosting` | MongoDB database used for backup storage and metrics. |
-| `BACKUP_INTERVAL_SECONDS` | `300` | Account snapshot interval. |
+| `BACKUP_INTERVAL_SECONDS` | `300` | Full hosting snapshot interval. |
 | `AUTO_RECOVER_BOTS` | `1` | Restart bots that were running before a service restart. |
+| `AUTO_RESTART_BOTS` | `1` | Retry non-zero bot crashes with a bounded crash-loop limit. |
 | `MAX_UPTIME_MONITORS_PER_USER` | `20` | Maximum uptime URLs per account. |
 | `UPTIME_WORKERS` | `8` | Concurrent background HTTP checks (bounded to 2–16). |
 
@@ -178,6 +183,8 @@ Deliberate fixes compared with the panel this was modelled on:
 - **Admin password** compared with `hmac.compare_digest`.
 - **Escalation closed.** `POST /setup/<id>` no longer clears the approval gate.
 - Uploaded bots get a minimal environment unless `INHERIT_ENV=1`.
+- Non-zero bot crashes can auto-restart with backoff, capped at three attempts within 15 minutes before the bot is marked failed. Clean exit code 0 is not auto-restarted.
+- Each bot now receives a private Python virtual environment. Dependency installation runs inside that environment; a failed install blocks launch and leaves the failure in the bot log. Recreating a virtual environment invalidates the old requirements hash marker.
 
 Still true, and you should know it:
 
@@ -196,7 +203,7 @@ Still true, and you should know it:
 must run a single worker:
 
 ```
-gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
+gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 240
 ```
 
 `Procfile` and `render.yaml` already encode this. Do not scale past one
@@ -204,9 +211,7 @@ instance, and do not add `--workers 2`, or half your requests will not see the
 bots the other half started. To scale for real, move supervision out of the web
 tier (systemd unit per bot, or a supervisor process with a shared control socket).
 
-On Render, mount a disk at `data/` or uploads and logs vanish on redeploy;
-`render.yaml` sets this up. Threads are safe for SQLite because every write
-goes through a lock and WAL is enabled.
+The supplied Render blueprint currently targets Free and therefore has no Persistent Disk. MongoDB GridFS snapshots are used as a recovery layer for project files and logs. For production, move to an always-on paid instance and mount a Persistent Disk at `data/`. Threads are safe for SQLite because every write goes through a lock and WAL is enabled.
 
 ---
 
@@ -224,13 +229,21 @@ goes through a lock and WAL is enabled.
   observed end-to-end.
 
 
+## SEM Hosting Pro additions
+
+- Normal accounts require manually approved premium access and are limited to one bot; admin-role accounts bypass the quota. Bootstrap the real owner with `flask --app app create-admin` using the reserved `OWNER_USERNAME`; public registration cannot claim that username. An existing account can be promoted from the admin panel after the trusted admin gate is unlocked. Premium expiry suspends running bots without deleting their project files.
+- Users can submit premium requests from `/premium`; admins review them in the admin panel.
+- Uploads have configurable per-account and global storage quotas, ZIP expanded-size/file-count limits, and admin inspection of every project's file list, sizes, timestamps and bounded text previews. `.env` and private-key files are not previewed. The static code scan is heuristic only.
+- Account username and Werkzeug password hash are mirrored to MongoDB collection `hosting_users` when `MONGODB_URI` is configured. Plaintext passwords are never saved. The local SQLite database remains the runtime source of truth; MongoDB is a mirror/backup, not a live database replacement.
+- Public hosting remains unsafe for arbitrary untrusted Python unless a real container/OS sandbox and resource limits are added. A venv isolates dependencies, not filesystem/network privileges.
+
 ## Telegram control bot
 
 Set `TELEGRAM_BOT_TOKEN` in the hosting environment. Sign in to the web panel, open `/telegram/link`, then send `/link CODE` to the Telegram bot within 10 minutes. The linked Telegram chat can list bots, upload `.py`/`.zip` files, inspect status/files/logs, set environment variables, check a bot's uptime, and start/stop/restart only the bots owned by that panel account. Approval and rejection events are also sent to the linked Telegram chat. Unlink with `/unlink`.
 
-Telegram commands: `/bots`, `/upload`, `/status BOT_ID`, `/uptime BOT_ID`, `/startbot BOT_ID`, `/stopbot BOT_ID`, `/restartbot BOT_ID`, `/logs BOT_ID`, `/files BOT_ID`, `/getfile BOT_ID relative/path.py`, `/setvar BOT_ID KEY VALUE`, `/replacefile BOT_ID relative/path`, `/deletefile BOT_ID relative/path`, `/deletebot BOT_ID`, `/pending`, `/approve BOT_ID`, and `/reject BOT_ID` (admin only).
+Telegram commands: `/bots`, `/upload`, `/premium`, `/support`, `/status BOT_ID`, `/uptime BOT_ID`, `/startbot BOT_ID`, `/stopbot BOT_ID`, `/restartbot BOT_ID`, `/logs BOT_ID`, `/files BOT_ID`, `/getfile BOT_ID relative/path.py`, `/setvar BOT_ID KEY VALUE`, `/replacefile BOT_ID relative/path`, `/deletefile BOT_ID relative/path`, `/deletebot BOT_ID`, `/pending`, `/approve BOT_ID`, and `/reject BOT_ID` (admin only).
 
-The Telegram bot runs in the same web-service process. Use one Gunicorn worker. This does not provide sandboxing: uploaded Python code runs with the service account's privileges. Do not expose uploads to untrusted users without adding container/user isolation and resource limits. MongoDB full-hosting snapshots now include the panel database, bot files (including per-bot `.env` files), and logs. Configure `MONGODB_URI` for recovery across ephemeral redeploys. For best reliability, still mount a persistent Render disk at `data/`; MongoDB backup is a recovery layer, not a substitute for a persistent disk. Render Free instances sleep and have ephemeral filesystems, so they are not suitable for persistent bot hosting.
+The Telegram bot runs in the same web-service process. Use one Gunicorn worker. This does not provide a strong sandbox: uploaded Python code runs with the service account's privileges. Public hosting of untrusted code requires real container/OS isolation and resource limits. MongoDB full-hosting snapshots include the panel database, bot files (including per-bot `.env` files), and logs. Configure `MONGODB_URI` for recovery across ephemeral redeploys. Render Free instances sleep and have ephemeral filesystems, so they are not suitable for persistent 24/7 bot hosting. MongoDB snapshots can recover project files, but they do not keep bot processes alive during service spin-down. Use an always-on paid instance plus persistent storage for production.
 
 
 ## Telegram bot login and setup
@@ -242,7 +255,7 @@ Set these environment variables on Render:
 - `WELCOME_VIDEO_URL` — direct URL to the welcome video (optional).
 - `UPDATES_URL` — Telegram updates channel URL (optional).
 - `SUPPORT_URL` — Telegram support group URL (optional).
-- `OWNER_USERNAME` — `drama_404x`.
+- `OWNER_USERNAME` — `Drama_God7`.
 - `OWNER_ID` — `9282845729`.
 
 In Telegram, `/start` displays Login and Sign Up. Both use the same account database as the website panel. A successful Telegram login links that Telegram chat to the matching panel account. `/pannel` (or `/panel`) sends the panel URL with an Open Panel button.
@@ -261,9 +274,9 @@ For account security, the bot attempts to delete the password message after proc
 
 ### Always-on deployment notes
 
-The Render blueprint uses a paid Starter web service and a persistent disk mounted at `data/`. Do not change this service to a Free plan if you need it to remain awake. Keep one instance and one Gunicorn worker: bot subprocess supervision is currently local to that single service. Auto-recovery handles process restarts, but no single-process hosting platform can guarantee zero downtime during deploys, host maintenance, or outages. For independent uptime checks while this service is unavailable, use a separate external monitor/worker.
+The included blueprint is set to Render Free to match the currently stated account plan. Free instances can spin down and have no Persistent Disk, so this is suitable only for development/testing, not 24/7 public hosting. For production, select an always-on paid plan and mount a Persistent Disk at `data/`. Keep one instance and one Gunicorn worker because process supervision is local to that service. Auto-recovery helps after restarts, but no single service can guarantee zero downtime during deploys, host maintenance, or outages.
 
-Set `MONGODB_URI` and `MONGODB_DATABASE` in Render environment variables. Keep `DATA_DIR` pointing at the mounted persistent disk. Backups are not a substitute for the persistent disk; use `/savebots` after new bot uploads or meaningful file changes.
+Set `MONGODB_URI` and `MONGODB_DATABASE` in Render environment variables. MongoDB full snapshots are the recovery layer on Free; persistent disk plus MongoDB backups are recommended on paid hosting.
 
 
 ## New deployment tools
@@ -281,4 +294,4 @@ Only use the editor, environment settings, and GitHub import for code you trust.
 
 The dashboard keeps the existing dark navy and cyan/blue visual theme and adds a responsive hosting overview, deployment search, and status filters. Telegram users can use `/manage` to open an inline deployment control menu for start/stop/restart, status and uptime, recent logs, and file listing. Ownership is checked for each deployment action. Existing commands and admin approval flow remain available.
 
-Before production use, test the upgrade on a staging Render service with a verified MongoDB backup and persistent disk. A syntax/template check is not a substitute for a live deployment test.
+Before production use, test the upgrade on a staging Render service with a verified MongoDB backup. A syntax/template check is not a substitute for a live deployment test.

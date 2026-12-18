@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import zipfile
+import venv
 from datetime import datetime, timezone
 from typing import Any
 
@@ -52,6 +53,10 @@ _PROCS_LOCK = threading.RLock()
 _MONITOR_THREAD: threading.Thread | None = None
 _RECOVERY_THREAD: threading.Thread | None = None
 _STOPPING: set[int] = set()
+_ENV_LOCK = threading.RLock()
+_INSTALL_LOCK = threading.RLock()
+_CRASH_HISTORY: dict[int, list[float]] = {}
+_RESTART_CANCELLED: set[int] = set()
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -133,6 +138,35 @@ def generate_uid() -> str:
 # ------------------------------------------------------------------ upload
 
 
+def _path_size(path: str) -> int:
+    total = 0
+    for current, _dirs, names in os.walk(path, followlinks=False):
+        for name in names:
+            full = os.path.join(current, name)
+            if os.path.islink(full):
+                continue
+            try:
+                total += os.path.getsize(full)
+            except OSError:
+                pass
+    return total
+
+
+def check_storage_quota(user_id: int, extra_dir: str | None = None) -> tuple[bool, str]:
+    """Check per-user and whole-service project storage budgets."""
+    user_total = sum(_path_size(bot_root(bot)) for bot in db.list_bots(user_id))
+    global_total = sum(_path_size(bot_root(bot)) for bot in db.list_all_bots())
+    extra = _path_size(extra_dir) if extra_dir and os.path.isdir(extra_dir) else 0
+    if not db.is_owner_account(user_id):
+        user_limit = max(1, int(os.environ.get("MAX_USER_STORAGE_MB", "50"))) * 1024 * 1024
+        if user_total + extra > user_limit:
+            return False, f"Project storage quota exceeded (max {user_limit // (1024 * 1024)} MB per account)."
+    global_limit = max(1, int(os.environ.get("MAX_TOTAL_STORAGE_MB", "500"))) * 1024 * 1024
+    if global_total + extra > global_limit:
+        return False, f"Hosting storage limit reached (max {global_limit // (1024 * 1024)} MB total)."
+    return True, "OK"
+
+
 def save_upload(user_id: int, filename: str, stream, size: int) -> tuple[str, str, str]:
     """Persist an uploaded ``.py``/``.zip``.
 
@@ -160,6 +194,10 @@ def save_upload(user_id: int, filename: str, stream, size: int) -> tuple[str, st
         bot_name = base
         with open(os.path.join(target_dir, base), "wb") as fh:
             shutil.copyfileobj(stream, fh)
+        allowed, reason = check_storage_quota(user_id, target_dir)
+        if not allowed:
+            shutil.rmtree(target_dir, ignore_errors=True)
+            raise ValueError(reason)
         return bot_name, uid, dir_name
 
     # .zip: stage, then validate every member before extracting anything.
@@ -168,10 +206,17 @@ def save_upload(user_id: int, filename: str, stream, size: int) -> tuple[str, st
         shutil.copyfileobj(stream, fh)
     try:
         _extract_zip(tmp_zip, target_dir)
+    except Exception:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise
     finally:
         if os.path.exists(tmp_zip):
             os.remove(tmp_zip)
 
+    allowed, reason = check_storage_quota(user_id, target_dir)
+    if not allowed:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise ValueError(reason)
     bot_name = base
     return bot_name, uid, dir_name
 
@@ -179,10 +224,17 @@ def save_upload(user_id: int, filename: str, stream, size: int) -> tuple[str, st
 def _extract_zip(zip_file: str, target_dir: str) -> None:
     try:
         with zipfile.ZipFile(zip_file) as zf:
+            infos = zf.infolist()
+            if len(infos) > 1500:
+                raise ValueError("Archive contains too many files (maximum 1500).")
+            total_uncompressed = sum(max(0, int(i.file_size)) for i in infos)
+            max_uncompressed = int(os.environ.get("MAX_EXTRACTED_MB", "100")) * 1024 * 1024
+            if total_uncompressed > max_uncompressed:
+                raise ValueError("Archive expands beyond the configured extraction limit.")
             bad = zf.testzip()
             if bad is not None:
                 raise ValueError(f"Archive member is corrupt: {bad}")
-            for info in zf.infolist():
+            for info in infos:
                 member = info.filename.replace("\\", "/")
                 if info.is_dir():
                     continue
@@ -423,11 +475,42 @@ def format_uptime(seconds: int | None) -> str:
     return f"{days}d {hours}h"
 
 
-def _install_requirements(bot: Any, log_fh) -> None:
-    """Install dependencies only when requirements.txt content changes."""
+def _bot_python(bot: Any, log_fh=None) -> str:
+    """Create and return a dedicated interpreter for this bot."""
+    env_dir = os.path.join(DATA_DIR, "bot_envs", f"user_{bot['user_id']}", f"bot_{bot['id']}")
+    python_path = os.path.join(env_dir, "bin", "python")
+    if os.name == "nt":
+        python_path = os.path.join(env_dir, "Scripts", "python.exe")
+    with _ENV_LOCK:
+        if not os.path.isfile(python_path):
+            os.makedirs(os.path.dirname(env_dir), exist_ok=True)
+            if os.path.isdir(env_dir):
+                shutil.rmtree(env_dir, ignore_errors=True)
+            venv.EnvBuilder(with_pip=True, clear=True, symlinks=(os.name != "nt")).create(env_dir)
+            # A recreated environment must reinstall dependencies even if the old
+            # project-side hash marker survived a Render filesystem restore.
+            marker = os.path.join(bot_root(bot), ".requirements.sha256")
+            try:
+                os.remove(marker)
+            except OSError:
+                pass
+    if not os.path.isfile(python_path):
+        raise RuntimeError("Could not create bot virtual environment")
+    return python_path
+
+
+def _install_requirements_locked(bot: Any, log_fh) -> bool:
+    """Install changed dependencies inside the bot's private virtualenv."""
     req = os.path.join(bot_root(bot), "requirements.txt")
+    try:
+        python_path = _bot_python(bot, log_fh)
+    except Exception as exc:
+        log_fh.write(f"  [venv] creation failed: {exc}\n")
+        log_fh.flush()
+        return False
     if not os.path.isfile(req):
-        return
+        log_fh.write("  [pip] no requirements.txt; using clean bot environment.\n")
+        return True
     import hashlib
     with open(req, "rb") as source:
         digest = hashlib.sha256(source.read()).hexdigest()
@@ -437,30 +520,49 @@ def _install_requirements(bot: Any, log_fh) -> None:
             if handle.read().strip() == digest:
                 log_fh.write("  [pip] requirements unchanged; skipping install.\n")
                 log_fh.flush()
-                return
+                return True
     except OSError:
         pass
     log_fh.write("  [pip] installing changed requirements.txt ...\n")
     log_fh.flush()
     try:
+        install_env = _clean_env(bot)
+        install_env["PATH"] = os.path.dirname(python_path) + os.pathsep + install_env.get("PATH", "")
         result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--no-input", "--no-cache-dir", "--disable-pip-version-check", "-r", req],
+            [python_path, "-m", "pip", "install", "--no-input", "--no-cache-dir", "--disable-pip-version-check", "-r", req],
             cwd=bot_root(bot), stdout=log_fh, stderr=subprocess.STDOUT,
-            timeout=600, env=_clean_env(bot),
+            timeout=600, env=install_env,
         )
         if result.returncode == 0:
             with open(marker + ".tmp", "w", encoding="ascii") as handle:
                 handle.write(digest)
             os.replace(marker + ".tmp", marker)
         else:
-            log_fh.write("  [pip] dependency installation returned a non-zero exit code.\n")
+            log_fh.write("  [pip] dependency installation failed; bot will NOT be launched.\n")
+            log_fh.flush()
+            return False
     except (subprocess.TimeoutExpired, OSError) as exc:
-        log_fh.write(f"  [pip] skipped: {exc}\n")
+        log_fh.write(f"  [pip] installation error; bot will NOT be launched: {exc}\n")
+        log_fh.flush()
+        return False
     log_fh.flush()
+    return True
+
+
+def _install_requirements(bot: Any, log_fh) -> bool:
+    # Serialize pip operations to avoid disk/RAM spikes when several bots are
+    # started together on a small single-instance Render service.
+    with _INSTALL_LOCK:
+        return _install_requirements_locked(bot, log_fh)
 
 
 def start(bot: Any, *, bump_restarts: bool = False) -> tuple[bool, str, int | None]:
     """Start a bot. Returns ``(ok, message, pid)``."""
+    with _PROCS_LOCK:
+        _RESTART_CANCELLED.discard(int(bot["id"]))
+    owner = db.get_user(int(bot["user_id"]))
+    if owner is not None and not db.is_owner_account(int(bot["user_id"])) and not db.has_active_premium(int(bot["user_id"])):
+        return False, "Premium subscription required or expired.", None
     entry = bot["entry_point"]
     if not entry:
         return False, "No entry point selected. Run setup first.", None
@@ -483,7 +585,15 @@ def start(bot: Any, *, bump_restarts: bool = False) -> tuple[bool, str, int | No
     with open(log_path(bot["id"]), "a", encoding="utf-8") as log_fh:
         log_fh.write(_log_header(bot, entry))
         log_fh.flush()
-        _install_requirements(bot, log_fh)
+        dependencies_ok = _install_requirements(bot, log_fh)
+        if not dependencies_ok:
+            db.set_bot_status(bot["id"], "failed")
+            return False, "Dependency installation failed. Check the bot logs.", None
+        try:
+            runtime_python = _bot_python(bot)
+        except Exception as exc:
+            db.set_bot_status(bot["id"], "failed")
+            return False, f"Bot environment unavailable: {exc}", None
 
     with _PROCS_LOCK:
         # Re-check under the lock: another request may have started it while
@@ -498,12 +608,12 @@ def start(bot: Any, *, bump_restarts: bool = False) -> tuple[bool, str, int | No
             return False, f"Could not open the log file: {exc}", None
         try:
             proc = subprocess.Popen(
-                [sys.executable, "-u", launcher],
+                [runtime_python, "-u", launcher],
                 cwd=root,
                 stdin=subprocess.PIPE,
                 stdout=log_fh,
                 stderr=subprocess.STDOUT,
-                env=_clean_env(bot),
+                env={**_clean_env(bot), "PATH": os.path.dirname(runtime_python) + os.pathsep + _clean_env(bot).get("PATH", "")},
                 start_new_session=True,
                 close_fds=True,
             )
@@ -522,6 +632,7 @@ def start(bot: Any, *, bump_restarts: bool = False) -> tuple[bool, str, int | No
 def stop(bot: Any) -> tuple[bool, str]:
     bot_id = bot["id"]
     with _PROCS_LOCK:
+        _RESTART_CANCELLED.add(bot_id)
         proc = _PROCS.pop(bot_id, None)
         _STOPPING.add(bot_id)
     try:
@@ -556,6 +667,8 @@ def delete(bot: Any) -> tuple[bool, str]:
         os.remove(log_path(bot["id"]))
     except OSError:
         pass
+    env_dir = os.path.join(DATA_DIR, "bot_envs", f"user_{bot['user_id']}", f"bot_{bot['id']}")
+    shutil.rmtree(env_dir, ignore_errors=True)
     db.delete_bot(bot["id"])
     return True, "Bot deleted."
 
@@ -613,12 +726,47 @@ def _monitor_loop() -> None:
             continue
 
 
+def _restart_after_crash(bot_id: int, delay: float) -> None:
+    time.sleep(delay)
+    with _PROCS_LOCK:
+        if bot_id in _RESTART_CANCELLED:
+            _RESTART_CANCELLED.discard(bot_id)
+            return
+    try:
+        bot = db.get_bot(bot_id)
+        if not bot or bot["status"] in ("pending", "rejected", "failed"):
+            return
+        ok, message, _pid = start(bot, bump_restarts=True)
+        try:
+            with open(log_path(bot_id), "a", encoding="utf-8") as fh:
+                fh.write(f"\n  [auto-restart] {'started' if ok else 'not started'}: {message}\n")
+        except OSError:
+            pass
+    except Exception:
+        # A recovery helper must never terminate the monitor or web worker.
+        return
+
+
 def _sweep_once() -> None:
     with _PROCS_LOCK:
         snapshot = dict(_PROCS)
     for bot_id, proc in snapshot.items():
         code = proc.poll()
         if code is None:
+            try:
+                bot = db.get_bot(bot_id)
+                owner = db.get_user(int(bot["user_id"])) if bot else None
+                if owner and not db.is_owner_account(int(owner["id"])) and not db.has_active_premium(int(owner["id"])):
+                    _terminate(proc)
+                    code = proc.poll()
+                    db.set_bot_status(bot_id, "stopped", exit_code=code)
+                    with _PROCS_LOCK:
+                        _PROCS.pop(bot_id, None)
+                    with open(log_path(bot_id), "a", encoding="utf-8") as fh:
+                        fh.write("\n  [subscription] premium expired; bot suspended.\n")
+                    continue
+            except Exception:
+                pass
             continue
         with _PROCS_LOCK:
             _PROCS.pop(bot_id, None)
@@ -626,13 +774,29 @@ def _sweep_once() -> None:
             _STOPPING.discard(bot_id)
         if stopping:
             continue
-        # The process died on its own: record the exit and mark it stopped.
+        # The process died on its own: record the exit and optionally recover
+        # non-zero exits with a bounded crash-loop policy.
         try:
             db.set_bot_status(bot_id, "stopped", exit_code=code)
             with open(log_path(bot_id), "a", encoding="utf-8") as fh:
                 fh.write(f"\n  [exit] process ended with code {code}\n")
         except Exception:
             pass
+        if code not in (0, None) and os.environ.get("AUTO_RESTART_BOTS", "1") == "1":
+            now = time.monotonic()
+            recent = [stamp for stamp in _CRASH_HISTORY.get(bot_id, []) if now - stamp < 900]
+            if len(recent) < 3:
+                recent.append(now)
+                _CRASH_HISTORY[bot_id] = recent
+                delay = min(60.0, 5.0 * len(recent))
+                threading.Thread(target=_restart_after_crash, args=(bot_id, delay), name=f"bot-restart-{bot_id}", daemon=True).start()
+            else:
+                db.set_bot_status(bot_id, "failed", exit_code=code)
+                try:
+                    with open(log_path(bot_id), "a", encoding="utf-8") as fh:
+                        fh.write("\n  [auto-restart] crash loop limit reached; manual intervention required.\n")
+                except OSError:
+                    pass
 
 
 def start_monitor() -> None:

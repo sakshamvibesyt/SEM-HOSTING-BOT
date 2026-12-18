@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any, Iterable
 
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -82,6 +82,26 @@ CREATE TABLE IF NOT EXISTS uptime_checks (
 CREATE INDEX IF NOT EXISTS idx_uptime_checks_monitor_time ON uptime_checks(monitor_id, checked_at);
 CREATE INDEX IF NOT EXISTS idx_bots_user ON bots (user_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_user_name ON bots (user_id, name);
+CREATE TABLE IF NOT EXISTS premium_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT,
+    reviewed_by INTEGER,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    user_id INTEGER PRIMARY KEY,
+    plan TEXT NOT NULL DEFAULT 'single-bot',
+    starts_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_premium_requests_status ON premium_requests(status, created_at);
 """
 
 
@@ -196,6 +216,11 @@ def set_user_banned(user_id: int, banned: bool) -> None:
     _write("UPDATE users SET is_banned = ? WHERE id = ?", (1 if banned else 0, user_id))
 
 
+def set_user_role(user_id: int, role: str) -> None:
+    role = "admin" if role == "admin" else "user"
+    _write("UPDATE users SET role = ?, is_admin = ? WHERE id = ?", (role, 1 if role == "admin" else 0, user_id))
+
+
 def delete_user(user_id: int) -> None:
     with _Cursor() as con:
         con.execute("DELETE FROM bots WHERE user_id = ?", (user_id,))
@@ -203,6 +228,13 @@ def delete_user(user_id: int) -> None:
 
 
 def is_admin_account(user_id: int) -> bool:
+    user = get_user(user_id)
+    return bool(user and user["role"] == "admin")
+
+
+def is_owner_account(user_id: int) -> bool:
+    # Never grant ownership from a public username match; admin role is assigned
+    # only through the trusted create-admin/bootstrap flow.
     user = get_user(user_id)
     return bool(user and user["role"] == "admin")
 
@@ -249,7 +281,7 @@ def stats(user_id: int) -> dict[str, int]:
         "SELECT status, COUNT(*) AS n FROM bots WHERE user_id = ? GROUP BY status",
         (user_id,),
     )
-    out = {"total": 0, "running": 0, "pending": 0, "stopped": 0, "rejected": 0, "setup": 0}
+    out = {"total": 0, "running": 0, "pending": 0, "stopped": 0, "rejected": 0, "setup": 0, "failed": 0}
     for row in rows:
         out[row["status"]] = int(row["n"])
         out["total"] += int(row["n"])
@@ -430,3 +462,46 @@ def uptime_overall_summary(user_id: int) -> dict[str, Any]:
     total = int(row["total"] or 0) if row else 0
     good = int(row["good"] or 0) if row else 0
     return {"checks": total, "uptime": round(good / total * 100, 2) if total else 0.0}
+
+
+def get_subscription(user_id: int):
+    return _one("SELECT * FROM subscriptions WHERE user_id = ?", (user_id,))
+
+
+def has_active_premium(user_id: int) -> bool:
+    row = get_subscription(user_id)
+    if not row or not row["active"]:
+        return False
+    try:
+        return datetime.fromisoformat(row["expires_at"]).replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+
+def create_premium_request(user_id: int, note: str = "") -> int:
+    return _write("INSERT INTO premium_requests(user_id,note,status,created_at) VALUES(?,?,'pending',?)", (user_id, note[:500], utc_now()))
+
+
+def list_premium_requests(status: str | None = None):
+    if status:
+        return _q("SELECT p.*,u.username FROM premium_requests p JOIN users u ON u.id=p.user_id WHERE p.status=? ORDER BY p.id DESC", (status,))
+    return _q("SELECT p.*,u.username FROM premium_requests p JOIN users u ON u.id=p.user_id ORDER BY p.id DESC")
+
+
+def review_premium_request(request_id: int, reviewer_id: int, approve: bool, days: int = 30) -> bool:
+    req = _one("SELECT * FROM premium_requests WHERE id=? AND status='pending'", (request_id,))
+    if not req:
+        return False
+    now = datetime.now(timezone.utc)
+    with _Cursor() as con:
+        con.execute("UPDATE premium_requests SET status=?, reviewed_at=?, reviewed_by=? WHERE id=?", ("approved" if approve else "rejected", utc_now(), reviewer_id, request_id))
+        if approve:
+            old = con.execute("SELECT expires_at FROM subscriptions WHERE user_id=?", (req["user_id"],)).fetchone()
+            try:
+                old_expiry = datetime.fromisoformat(old[0]).replace(tzinfo=timezone.utc) if old else now
+            except (TypeError, ValueError):
+                old_expiry = now
+            start = old_expiry if old_expiry > now else now
+            expiry = start + timedelta(days=max(1, min(int(days), 3650)))
+            con.execute("INSERT INTO subscriptions(user_id,plan,starts_at,expires_at,active,updated_at) VALUES(?,?,?,?,1,?) ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,starts_at=excluded.starts_at,expires_at=excluded.expires_at,active=1,updated_at=excluded.updated_at", (req["user_id"], "single-bot", start.isoformat(), expiry.isoformat(), utc_now()))
+    return True
