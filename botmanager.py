@@ -501,16 +501,27 @@ def _bot_python(bot: Any, log_fh=None) -> str:
 
 def _install_requirements_locked(bot: Any, log_fh) -> bool:
     """Install changed dependencies inside the bot's private virtualenv."""
-    req = os.path.join(bot_root(bot), "requirements.txt")
+    root = bot_root(bot)
+    # Projects uploaded as ZIPs are often extracted into a nested folder.
+    # In that layout requirements.txt sits beside the selected entry point,
+    # not at the hosting root. Check both supported locations.
+    entry = (bot.get("entry_point") or "").replace("\\", "/")
+    entry_dir = os.path.dirname(os.path.join(root, entry)) if entry else root
+    candidates = [os.path.join(root, "requirements.txt")]
+    nested_req = os.path.join(entry_dir, "requirements.txt")
+    if os.path.abspath(nested_req) != os.path.abspath(candidates[0]):
+        candidates.append(nested_req)
+    req = next((path for path in candidates if os.path.isfile(path)), None)
     try:
         python_path = _bot_python(bot, log_fh)
     except Exception as exc:
         log_fh.write(f"  [venv] creation failed: {exc}\n")
         log_fh.flush()
         return False
-    if not os.path.isfile(req):
-        log_fh.write("  [pip] no requirements.txt; using clean bot environment.\n")
+    if req is None:
+        log_fh.write("  [pip] no requirements.txt found at project root or beside the entry point; using clean bot environment.\n")
         return True
+    log_fh.write(f"  [pip] using {os.path.relpath(req, root)}\n")
     import hashlib
     with open(req, "rb") as source:
         digest = hashlib.sha256(source.read()).hexdigest()

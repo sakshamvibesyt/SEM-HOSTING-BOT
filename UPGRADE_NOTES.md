@@ -79,3 +79,7 @@
 - Added per-user/global storage caps and ZIP expansion/file-count limits.
 - Added admin server health summary and Telegram `/premium` and `/support` commands.
 - Render blueprint now matches the stated Free plan and omits Persistent Disk; this is not a 24/7 production configuration.
+
+
+## 3.1 hotfix
+- Dependency installer now checks both the project root and the selected entry-point folder for requirements.txt. This fixes ZIP uploads where main.py and requirements.txt are inside the same nested project directory. The bot is still launched with its dedicated virtualenv interpreter.

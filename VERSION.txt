@@ -1,1 +1,1 @@
-3.0-sem-hosting-pro
+SEM Hosting Pro v3.1 - nested requirements detection fix
