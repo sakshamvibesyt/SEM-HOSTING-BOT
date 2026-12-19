@@ -1,25 +1,41 @@
 {% extends "base.html" %}
 {% from "_macros.html" import flash_messages with context %}
-{% block title %}Sign In - DramaX Hosting{% endblock %}
+{% block title %}Sign In · SEM HOSTING{% endblock %}
 {% block page_css %}{% include "_css/login.css" %}{% endblock %}
 {% block body %}
 <div class="login-page">
+  <div class="auth-orb auth-orb-one"></div><div class="auth-orb auth-orb-two"></div>
   <div class="matrix-rain" aria-hidden="true"><span>01 ϟ 10 01 ϟ 11 01 ϟ 10</span><span>0101 ϟ 1010 ϟ 0011</span><span>1100 ϟ 0101 ϟ 1011</span><span>01 10 ϟ 01 11 ϟ 10</span><span>1010 ϟ 0110 ϟ 1101</span><span>0011 ϟ 1010 ϟ 0101</span><span>10 01 ϟ 11 00 ϟ 01</span><span>0110 ϟ 1001 ϟ 1100</span></div>
-  <div class="login-card fade-in">
+  <main class="login-card fade-in">
+    <div class="auth-topline"><span class="live-dot"></span> SECURE CONTROL PANEL <span class="auth-version">V3.2</span></div>
     <div class="login-logo">
-      <div class="logo-icon"><i class="fas fa-terminal"></i></div>
-      <div class="logo-text">『 𝐃𝐑Λ𝐌Λ 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆</div>
-      <div class="logo-subtitle">CYBER NODE PANEL</div>
+      <div class="logo-icon"><i class="fas fa-server"></i></div>
+      <div class="logo-text">SEM HOSTING</div>
+      <div class="logo-subtitle">YOUR BOTS. YOUR CONTROL.</div>
     </div>
     {{ flash_messages() }}
-    <form method="POST" action="{{ url_for('login') }}">
+    <div class="auth-heading"><h1>Welcome back</h1><p>Sign in to access your hosting workspace.</p></div>
+    <form method="POST" action="{{ url_for('login') }}" class="auth-form">
       <input type="hidden" name="next" value="{{ request.args.get('next', '') }}">
-      <div class="form-group"><label class="form-label">Username</label><input type="text" name="username" class="form-input" placeholder="Enter your username" required autofocus autocomplete="username"></div>
-      <div class="form-group"><label class="form-label">Password</label><input type="password" name="password" class="form-input" placeholder="Enter your password" required autocomplete="current-password"></div>
-      <button type="submit" class="btn btn-primary w-full"><i class="fas fa-sign-in-alt"></i> Sign In</button>
+      <div class="form-group"><label class="form-label" for="username">Username</label><div class="auth-input-wrap"><i class="fas fa-user"></i><input id="username" type="text" name="username" class="form-input" placeholder="Enter your username" required autofocus autocomplete="username" maxlength="32"></div></div>
+      <div class="form-group"><label class="form-label" for="password">Password</label><div class="auth-input-wrap"><i class="fas fa-lock"></i><input id="password" type="password" name="password" class="form-input" placeholder="Enter your password" required autocomplete="current-password"><button class="password-toggle" type="button" aria-label="Show password" onclick="togglePassword('password',this)"><i class="fas fa-eye"></i></button></div></div>
+      <button type="submit" class="btn btn-primary w-full auth-submit"><span>Sign in securely</span><i class="fas fa-arrow-right"></i></button>
     </form>
-    <div class="login-divider">OR</div>
-    <div class="text-center"><p class="text-secondary">Don't have an account?</p><a href="{{ url_for('register') }}" class="btn btn-secondary w-full mt-4"><i class="fas fa-user-plus"></i> Create Account</a></div>
-  </div>
+    <div class="auth-session-note"><i class="fas fa-shield-alt"></i> Secure 20-minute session · Re-login required after expiry</div>
+    <div class="login-divider"><span>NEW TO SEM HOSTING?</span></div>
+    <a href="{{ url_for('register') }}" class="btn btn-secondary w-full auth-secondary"><i class="fas fa-user-plus"></i> Create your account</a>
+    <div class="auth-footer"><a href="https://t.me/+XinwhTorHMQ5MjJh">Support</a><span>·</span><a href="https://t.me/DramaxAbout">Updates</a><span>·</span><a href="https://t.me/Drama_God7">Owner</a></div>
+  </main>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+function togglePassword(id, button) {
+  const field = document.getElementById(id);
+  const show = field.type === 'password';
+  field.type = show ? 'text' : 'password';
+  button.innerHTML = show ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+  button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+}
+</script>
 {% endblock %}

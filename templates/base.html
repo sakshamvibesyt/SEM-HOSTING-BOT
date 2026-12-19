@@ -12,6 +12,13 @@
     </style>
 </head>
 <body>
+{% if current_user and session_expires_at %}
+    <div id="session-clock" class="session-clock" data-expires="{{ session_expires_at }}" role="status" aria-live="polite">
+        <span class="session-clock-dot"></span>
+        <span>SESSION</span>
+        <strong id="session-countdown">20:00</strong>
+    </div>
+{% endif %}
 {% block body %}{% endblock %}
     <script>
         function toggleSidebar() {
@@ -31,8 +38,36 @@
             document.querySelectorAll('.flash-message').forEach(function (flash) {
                 setTimeout(function () { dismissFlash(flash); }, 5000);
             });
+            var clock = document.getElementById('session-clock');
+            if (clock) {
+                var expiry = Number(clock.dataset.expires) * 1000;
+                var label = document.getElementById('session-countdown');
+                function updateSessionClock() {
+                    var remaining = Math.max(0, Math.ceil((expiry - Date.now()) / 1000));
+                    var minutes = String(Math.floor(remaining / 60)).padStart(2, '0');
+                    var seconds = String(remaining % 60).padStart(2, '0');
+                    label.textContent = minutes + ':' + seconds;
+                    if (remaining <= 60) clock.classList.add('session-clock-warning');
+                    if (remaining <= 0) {
+                        label.textContent = '00:00';
+                        window.location.replace('/logout?expired=1');
+                        return;
+                    }
+                }
+                updateSessionClock();
+                window.setInterval(updateSessionClock, 1000);
+            }
         });
     </script>
     {% block scripts %}{% endblock %}
+    <style>
+        .session-clock{position:fixed;z-index:9999;right:18px;bottom:18px;display:flex;align-items:center;gap:9px;padding:10px 14px;border:1px solid rgba(105,220,166,.3);border-radius:999px;background:rgba(5,15,12,.92);color:#b9d8c8;font:700 10px/1.2 Inter,system-ui,sans-serif;letter-spacing:1.2px;box-shadow:0 8px 28px rgba(0,0,0,.35),0 0 22px rgba(57,208,143,.1);backdrop-filter:blur(14px)}
+        .session-clock strong{font:800 13px/1.2 'JetBrains Mono',monospace;color:#83f0b4;letter-spacing:.4px}
+        .session-clock-dot{width:7px;height:7px;border-radius:50%;background:#59e69b;box-shadow:0 0 10px #59e69b;animation:sessionPulse 1.8s ease-in-out infinite}
+        .session-clock-warning{border-color:rgba(255,174,91,.5)}.session-clock-warning strong{color:#ffbd78}.session-clock-warning .session-clock-dot{background:#ffad61;box-shadow:0 0 10px #ffad61}
+        @keyframes sessionPulse{50%{opacity:.45;transform:scale(.82)}}
+        @media(max-width:520px){.session-clock{right:12px;bottom:12px;padding:9px 12px}}
+        @media(prefers-reduced-motion:reduce){.session-clock-dot{animation:none}}
+    </style>
 </body>
 </html>

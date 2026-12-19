@@ -90,7 +90,7 @@
                             <h3>{{ bot['name'] }}</h3>
                             <div class="bot-uid">{{ bot['uid'] }}</div>
                         </div>
-                        <span class="badge badge-{{ {'running': 'running', 'stopped': 'stopped', 'pending': 'pending', 'setup': 'setup', 'rejected': 'rejected', 'failed': 'rejected'}.get(bot['status'], 'stopped') }}" id="status-{{ bot['id'] }}">
+                        <span class="badge badge-{{ {'running': 'running', 'starting': 'pending', 'stopped': 'stopped', 'pending': 'pending', 'setup': 'setup', 'rejected': 'rejected', 'failed': 'rejected'}.get(bot['status'], 'stopped') }}" id="status-{{ bot['id'] }}">
                             <span class="badge-dot"></span> {{ bot['status']|upper }}
                         </span>
                     </div>
@@ -148,6 +148,8 @@
                     <div class="bot-actions">
                         {% if bot['status'] == 'running' %}
                         <button class="btn btn-danger btn-sm" id="btn-stop-{{ bot['id'] }}" onclick="controlBot(event, {{ bot['id'] }}, 'stop')"><i class="fas fa-stop"></i> Stop</button>
+                        {% elif bot['status'] == 'starting' %}
+                        <button class="btn btn-secondary btn-sm" disabled><i class="fas fa-spinner fa-spin"></i> Preparing…</button>
                         {% elif bot['status'] == 'pending' %}
                         <button class="btn btn-secondary btn-sm" disabled title="An admin must approve this bot before it can run"><i class="fas fa-hourglass-half"></i> Awaiting Approval</button>
                         {% elif bot['status'] == 'rejected' %}
@@ -209,7 +211,9 @@ function toggleConsole(botId) {
 async function refreshConsole(botId) {
     const consoleEl = document.getElementById('console-' + botId);
     try {
-        const response = await fetch('/logs_raw/' + botId);
+        const response = await fetch('/logs_raw/' + botId, {credentials: 'same-origin', headers: {'Accept': 'text/plain'}});
+        if (response.status === 401) { location.href = '/login'; return; }
+        if (!response.ok) throw new Error('Logs request failed (' + response.status + ')');
         const text = await response.text();
         if (text.trim()) {
             consoleEl.textContent = text;
@@ -218,7 +222,7 @@ async function refreshConsole(botId) {
         }
         consoleEl.scrollTop = consoleEl.scrollHeight;
     } catch (e) {
-        consoleEl.textContent = 'Failed to load logs';
+        consoleEl.textContent = 'Could not load logs. Check your connection or sign in again.';
     }
 }
 
@@ -239,18 +243,26 @@ async function controlBot(ev, botId, action) {
     btn.innerHTML = '<div class="spinner"></div>';
     btn.disabled = true;
     try {
-        const response = await fetch('/' + action + '/' + botId, { method: 'POST' });
+        const response = await fetch('/' + action + '/' + botId, {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}
+        });
+        if (response.status === 401) { location.href = '/login'; return; }
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+            throw new Error('Server returned an unexpected response (' + response.status + '). Refresh the panel and check Render logs.');
+        }
         const data = await response.json();
         if (data.ok) {
-            showToast('success', data.msg || (action + 'ed successfully!'));
-            setTimeout(() => location.reload(), 900);
+            showToast('success', data.msg || (action + ' request accepted.'));
+            setTimeout(() => location.reload(), data.pending ? 1600 : 900);
         } else {
-            showToast('error', data.msg || 'Action failed');
+            showToast('error', data.msg || ('Request failed (' + response.status + ')'));
             btn.innerHTML = originalHTML;
             btn.disabled = false;
         }
     } catch (err) {
-        showToast('error', 'Network error');
+        showToast('error', err && err.message ? err.message : 'Could not reach the hosting server. Check your connection and Render service status.');
         btn.innerHTML = originalHTML;
         btn.disabled = false;
     }
@@ -259,7 +271,13 @@ async function controlBot(ev, botId, action) {
 async function deleteBot(botId) {
     if (!confirm('Delete this bot and all of its files?')) return;
     try {
-        const response = await fetch('/delete/' + botId, { method: 'POST' });
+        const response = await fetch('/delete/' + botId, {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}
+        });
+        if (response.status === 401) { location.href = '/login'; return; }
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) throw new Error('Unexpected server response (' + response.status + ').');
         const data = await response.json();
         if (data.ok) {
             showToast('success', 'Bot deleted!');
@@ -270,7 +288,7 @@ async function deleteBot(botId) {
             showToast('error', data.msg || 'Delete failed');
         }
     } catch (err) {
-        showToast('error', 'Network error');
+        showToast('error', err && err.message ? err.message : 'Could not reach the hosting server.');
     }
 }
 
@@ -326,7 +344,9 @@ setInterval(async function () {
             if (uptimeEl) uptimeEl.textContent = data.uptime;
             const restartsEl = document.getElementById('restarts-' + botId);
             if (restartsEl) restartsEl.textContent = data.restarts;
-            if (!el.className.includes(data.status)) {
+            const card = document.getElementById('bot-card-' + botId);
+            if (card && card.dataset.status !== data.status) {
+                card.dataset.status = data.status;
                 location.reload();
             }
         } catch (e) { /* keep polling */ }
