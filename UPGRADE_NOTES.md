@@ -83,3 +83,13 @@
 
 ## 3.1 hotfix
 - Dependency installer now checks both the project root and the selected entry-point folder for requirements.txt. This fixes ZIP uploads where main.py and requirements.txt are inside the same nested project directory. The bot is still launched with its dedicated virtualenv interpreter.
+
+
+## V3.2 reliability and panel refresh
+
+- Added a server-enforced absolute 20-minute login session and a live dashboard countdown.
+- Moved web-panel start/restart dependency installation out of the request/response path to avoid browser fetch timeouts while pip runs.
+- Fixed SQLite row access in the dependency installer: `sqlite3.Row` supports indexed/key access but does not implement `dict.get()`. The old `.get()` call could raise during bot startup and surface as a generic network error.
+- Improved dashboard API response handling so HTML/error responses and expired sessions are explained instead of being reported as a generic network error.
+- Updated login/register visuals, password visibility controls, password strength feedback, and confirmation validation.
+- Moved Telegram bot start/restart operations to worker threads so dependency installation does not block the Telegram update event loop.

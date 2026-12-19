@@ -38,6 +38,15 @@ WAIT_USERNAME = "auth_wait_username"
 WAIT_PASSWORD = "auth_wait_password"
 
 
+def _row_value(row, key: str, default=None):
+    """Read sqlite3.Row or mapping values without assuming dict.get exists."""
+    try:
+        return row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+
+
+
 def _linked(update: Update):
     chat = update.effective_chat
     return db.get_user_by_telegram_chat(chat.id) if chat else None
@@ -70,7 +79,7 @@ def _full_welcome(first: str) -> str:
     safe_first = (first or "there").replace("\n", " ")[:48]
     return (
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "        ◈  GXHOST  ◈\n"
+        "        ◈  SEM HOSTING  ◈\n"
         "     HOSTING CONTROL\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"Welcome, {safe_first}.\n"
@@ -88,7 +97,7 @@ def _full_welcome(first: str) -> str:
 def _compact_welcome(first: str) -> str:
     safe_first = (first or "there").replace("\n", " ")[:48]
     return (
-        "◈  GXHOST  ·  HOSTING\n"
+        "◈  SEM HOSTING  ·  HOSTING\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"Welcome, {safe_first}.\n"
         "Deploy  ·  Manage  ·  Monitor\n"
@@ -140,7 +149,7 @@ async def _send_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE):
     first = user.first_name if user and user.first_name else "there"
     caption = (
         f"💗 Hey {first}!\n\n"
-        "Welcome to *GXHOST Hosting* ✨\n"
+        "Welcome to *SEM HOSTING Hosting* ✨\n"
         "Your personal bot hosting assistant is ready!\n\n"
         "🚀 Upload and manage your Python bots\n"
         "📂 Access your bot files\n"
@@ -168,7 +177,7 @@ async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if _linked(update):
         await update.effective_message.reply_text(
-            "◈  GXHOST CONTROL CENTER\nChoose a service to manage.",
+            "◈  SEM HOSTING CONTROL CENTER\nChoose a service to manage.",
             reply_markup=_user_keyboard(),
         )
     else:
@@ -177,7 +186,7 @@ async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
-        "◈  GXHOST · QUICK GUIDE\n"
+        "◈  SEM HOSTING · QUICK GUIDE\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "ACCOUNT\n"
         "/start — Welcome and login\n"
@@ -293,7 +302,7 @@ async def manage_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def _send_bot_manage_menu(message, bot):
-    raw_status = str(bot.get("status", "unknown")).lower()
+    raw_status = str(_row_value(bot, "status", "unknown")).lower()
     status = {
         "running": "🟢 ONLINE", "stopped": "⚪ STOPPED",
         "pending": "🟠 WAITING FOR APPROVAL", "rejected": "🔴 REJECTED",
@@ -322,7 +331,7 @@ async def _send_bot_manage_menu(message, bot):
         f"▣  {bot['name']}\n"
         f"ID: {bot['id']}\n"
         f"Status: {status}\n"
-        f"Entry: {bot.get('entry_point') or 'Not configured'}\n"
+        f"Entry: {_row_value(bot, 'entry_point') or 'Not configured'}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "Select an action below.\n"
         f"Files: /files {bot['id']}  ·  Variables: /setvar {bot['id']} KEY VALUE"
@@ -397,7 +406,7 @@ async def setvar_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     os.chmod(path + ".tmp", 0o600); os.replace(path + ".tmp", path)
     restarted = ""
     if botmanager.is_running(bot["id"]):
-        ok, msg, _ = botmanager.restart(bot); restarted = " Bot restarted." if ok else f" Saved, restart failed: {msg}"
+        ok, msg, _ = await asyncio.to_thread(botmanager.restart, bot); restarted = " Bot restarted." if ok else f" Saved, restart failed: {msg}"
     await update.effective_message.reply_text(f"✅ Variable {key} saved.{restarted}")
 
 
@@ -525,12 +534,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await query.message.reply_text("⏳ This deployment needs admin approval before it can start.")
                 return
             if action == "start":
-                ok, msg, _ = botmanager.start(bot)
+                ok, msg, _ = await asyncio.to_thread(botmanager.start, bot)
             elif action == "stop":
                 ok, msg = botmanager.stop(bot)
             else:
-                ok, msg, _ = botmanager.restart(bot)
-            await query.message.reply_text(("✅ " if ok else "❌ ") + msg)
+                ok, msg, _ = await asyncio.to_thread(botmanager.restart, bot)
+            await query.message.reply_text(("✅ " if ok else "⚠️ ") + msg)
             refreshed = db.get_bot(int(bot['id']), user['id'])
             if refreshed:
                 await _send_bot_manage_menu(query.message, refreshed)
@@ -719,8 +728,8 @@ async def auth_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.link_telegram_account(user["id"], update.effective_chat.id)
         await update.effective_chat.send_message(
             f"🎉 *{ 'Account Created' if mode == 'signup' else 'Login Successful' }!*\n\n"
-            f"Welcome to GXHOST, *{username}* 💗\n\n"
-            "Your Telegram account is now connected with your GXHOST account.\n"
+            f"Welcome to SEM HOSTING, *{username}* 💗\n\n"
+            "Your Telegram account is now connected with your SEM HOSTING account.\n"
             "You can now upload and manage your bots from here. 🚀",
             parse_mode="Markdown",
             reply_markup=_user_keyboard(),
@@ -824,7 +833,7 @@ async def document_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         os.replace(temp_path, target)
         restarted = ""
         if botmanager.is_running(bot["id"]):
-            ok, msg, _pid = botmanager.restart(bot); restarted = " Bot restarted." if ok else f" Restart failed: {msg}"
+            ok, msg, _pid = await asyncio.to_thread(botmanager.restart, bot); restarted = " Bot restarted." if ok else f" Restart failed: {msg}"
         await update.effective_message.reply_text(f"✅ File replaced: {replace_target['path']}.{restarted}")
         return
     if not context.user_data.get("awaiting_upload"):
@@ -953,11 +962,11 @@ async def control_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if bot["status"] in ("pending", "rejected"):
             await update.effective_message.reply_text("This bot is not approved or is rejected.")
             return
-        ok, msg, pid = botmanager.start(bot)
+        ok, msg, pid = await asyncio.to_thread(botmanager.start, bot)
     elif act == "stop":
         ok, msg = botmanager.stop(bot)
     else:
-        ok, msg, pid = botmanager.restart(bot)
+        ok, msg, pid = await asyncio.to_thread(botmanager.restart, bot)
     await update.effective_message.reply_text(("✅ " if ok else "❌ ") + msg)
 
 
@@ -1112,7 +1121,7 @@ def notify_admins(message: str) -> None:
             try:
                 await _BOT_APPLICATION.bot.send_message(
                     chat_id=chat_id,
-                    text="◈  GXHOST ADMIN ALERT\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
+                    text="◈  SEM HOSTING ADMIN ALERT\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
                     disable_web_page_preview=True,
                 )
             except Exception:
@@ -1133,7 +1142,7 @@ def notify_user(user_id: int, message: str) -> None:
             try:
                 await _BOT_APPLICATION.bot.send_message(
                     chat_id=chat_id,
-                    text="◈  GXHOST NOTIFICATION\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
+                    text="◈  SEM HOSTING NOTIFICATION\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
                     disable_web_page_preview=True,
                 )
             except Exception:

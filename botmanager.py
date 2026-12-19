@@ -505,7 +505,7 @@ def _install_requirements_locked(bot: Any, log_fh) -> bool:
     # Projects uploaded as ZIPs are often extracted into a nested folder.
     # In that layout requirements.txt sits beside the selected entry point,
     # not at the hosting root. Check both supported locations.
-    entry = (bot.get("entry_point") or "").replace("\\", "/")
+    entry = (bot["entry_point"] or "").replace("\\", "/")
     entry_dir = os.path.dirname(os.path.join(root, entry)) if entry else root
     candidates = [os.path.join(root, "requirements.txt")]
     nested_req = os.path.join(entry_dir, "requirements.txt")

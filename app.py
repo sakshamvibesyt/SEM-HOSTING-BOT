@@ -21,6 +21,7 @@ import os
 import re
 import platform
 import time
+import threading
 import secrets
 import subprocess
 import tempfile
@@ -87,11 +88,18 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0") == "1",
-    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    PERMANENT_SESSION_LIFETIME=timedelta(minutes=20),
     MAX_CONTENT_LENGTH=int(os.environ.get("MAX_UPLOAD_MB", "20")) * 1024 * 1024,
 )
 
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+
+# Bot dependency installation can take several minutes. Never hold the
+# dashboard's HTTP request open while pip runs: queue lifecycle work in a
+# background thread and let the dashboard poll /status/<id>.
+_START_JOBS: set[int] = set()
+_START_JOBS_LOCK = threading.RLock()
+SESSION_SECONDS = 20 * 60
 
 db.init(os.path.join(DATA_DIR, "panel.db"))
 db.init_telegram_tables()
@@ -134,6 +142,11 @@ def _schedule_persistent_backup(response):
 def current_user() -> Any | None:
     uid = session.get("uid")
     if not uid:
+        return None
+    # Absolute expiry: activity does not extend the 20-minute login window.
+    expires_at = session.get("expires_at")
+    if not expires_at or time.time() >= float(expires_at):
+        session.clear()
         return None
     user = db.get_user(int(uid))
     if user is None or user["is_banned"]:
@@ -244,11 +257,12 @@ def inject_globals() -> dict[str, Any]:
         "current_user": user,
         "avatar_letter": (user["username"][0].upper() if user else "?"),
         "is_admin": admin_unlocked() if user else False,
-        "panel_name": os.environ.get("PANEL_NAME", "『 𝐃𝐑Λ𝐌Λ 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆"),
-        "panel_tagline": os.environ.get("PANEL_TAGLINE", "SECURE BOT HOSTING"),
+        "panel_name": os.environ.get("PANEL_NAME", "SEM HOSTING"),
+        "panel_tagline": os.environ.get("PANEL_TAGLINE", "PREMIUM BOT HOSTING"),
         "support_url": os.environ.get("SUPPORT_URL", "https://t.me/+XinwhTorHMQ5MjJh"),
         "updates_url": os.environ.get("UPDATES_URL", "https://t.me/DramaxAbout"),
         "owner_url": "https://t.me/Drama_God7",
+        "session_expires_at": session.get("expires_at"),
     }
 
 
@@ -269,6 +283,7 @@ def _uptime(bot: Any) -> str:
 def _status_class(status: str) -> str:
     return {
         "running": "badge-running",
+        "starting": "badge-pending",
         "stopped": "badge-stopped",
         "pending": "badge-pending",
         "setup": "badge-setup",
@@ -299,6 +314,7 @@ def login():
             return redirect(url_for("login"))
         session.clear()
         session["uid"] = user["id"]
+        session["expires_at"] = int(time.time()) + SESSION_SECONDS
         session.permanent = True
         flash(f"Welcome back, {user['username']}!", "success")
         return redirect(_next_target())
@@ -314,6 +330,7 @@ def register():
     if request.method == "POST":
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
+        confirm_password = request.form.get("confirm_password") or ""
 
         if not USERNAME_RE.match(username):
             flash("Username must be 3-32 characters (letters, numbers, . _ -).", "error")
@@ -322,8 +339,11 @@ def register():
         if username.casefold() == reserved_owner:
             flash("This username is reserved for the hosting owner. Contact support.", "error")
             return redirect(url_for("register"))
-        if len(password) < 6:
-            flash("Password must be at least 6 characters.", "error")
+        if len(password) < 8:
+            flash("Password must be at least 8 characters.", "error")
+            return redirect(url_for("register"))
+        if password != confirm_password:
+            flash("Passwords do not match.", "error")
             return redirect(url_for("register"))
         if db.get_user_by_name(username) is not None:
             flash("Username already taken.", "error")
@@ -340,6 +360,8 @@ def register():
             app.logger.exception("MongoDB account mirror sync failed after registration")
         session.clear()
         session["uid"] = user_id
+        session["expires_at"] = int(time.time()) + SESSION_SECONDS
+        session.permanent = True
         flash(f"Welcome back, {username}!", "success")
         return redirect(url_for("dashboard"))
 
@@ -348,7 +370,10 @@ def register():
 
 @app.get("/logout")
 def logout():
+    expired = request.args.get("expired") == "1"
     session.clear()
+    if expired:
+        flash("Your 20-minute session has ended. Please sign in again.", "warning")
     return redirect(url_for("login"))
 
 
@@ -357,8 +382,8 @@ def logout():
 
 @app.errorhandler(401)
 def _401(_exc):
-    if request.path.startswith(("/start/", "/stop/", "/restart/", "/delete/", "/send_input/")):
-        return jsonify(ok=False, msg="Login required."), 401
+    if request.path.startswith(("/start/", "/stop/", "/restart/", "/delete/", "/send_input/", "/status/", "/logs_raw/")):
+        return jsonify(ok=False, msg="Your 20-minute session expired. Please sign in again."), 401
     return redirect(url_for("login"))
 
 
@@ -750,6 +775,69 @@ def deploy_github():
 # ------------------------------------------------------------- bot control
 
 
+def _run_start_job(bot_id: int, user_id: int, action: str) -> None:
+    """Run potentially slow bot setup outside the HTTP request lifecycle."""
+    try:
+        bot = db.get_bot(bot_id, user_id)
+        if bot is None:
+            return
+        if action == "restart":
+            botmanager.stop(bot)
+            bot = db.get_bot(bot_id, user_id)
+            if bot is None:
+                return
+            db.set_bot_status(bot_id, "starting")
+        ok, message, _pid = botmanager.start(
+            bot, bump_restarts=(action == "restart")
+        )
+        if not ok:
+            current = db.get_bot(bot_id, user_id)
+            if current and current["status"] == "starting":
+                db.set_bot_status(bot_id, "failed")
+            try:
+                with open(botmanager.log_path(bot_id), "a", encoding="utf-8") as fh:
+                    fh.write(f"\\n  [panel] {action} failed: {message}\\n")
+            except OSError:
+                app.logger.exception("Could not append lifecycle error to bot log")
+    except Exception:
+        app.logger.exception("Background bot %s job failed for bot %s", action, bot_id)
+        try:
+            current = db.get_bot(bot_id, user_id)
+            if current and current["status"] == "starting":
+                db.set_bot_status(bot_id, "failed")
+            with open(botmanager.log_path(bot_id), "a", encoding="utf-8") as fh:
+                fh.write("\\n  [panel] Unexpected start error. Check Render service logs.\\n")
+        except Exception:
+            app.logger.exception("Could not persist bot lifecycle failure")
+    finally:
+        with _START_JOBS_LOCK:
+            _START_JOBS.discard(bot_id)
+
+
+def _queue_start(bot: Any, action: str) -> tuple[bool, str]:
+    bot_id, user_id = int(bot["id"]), int(bot["user_id"])
+    with _START_JOBS_LOCK:
+        if bot_id in _START_JOBS:
+            return True, "This deployment is already preparing to start."
+        if botmanager.is_running(bot_id) and action != "restart":
+            return False, "Bot is already running."
+        _START_JOBS.add(bot_id)
+    try:
+        db.set_bot_status(bot_id, "starting")
+        worker = threading.Thread(
+            target=_run_start_job, args=(bot_id, user_id, action),
+            name=f"bot-{action}-{bot_id}", daemon=True,
+        )
+        worker.start()
+    except Exception:
+        with _START_JOBS_LOCK:
+            _START_JOBS.discard(bot_id)
+        db.set_bot_status(bot_id, "failed")
+        app.logger.exception("Could not queue bot lifecycle job")
+        return False, "Could not queue the start job. Check the hosting service logs."
+    return True, "Bot preparation started. You can safely leave this page."
+
+
 def _control(action: str) -> Callable[..., Any]:
     """Shared JSON handler for start/stop/restart/delete."""
 
@@ -760,18 +848,19 @@ def _control(action: str) -> Callable[..., Any]:
                 return jsonify(ok=False, msg="Bot is waiting for admin approval.")
             if bot["status"] == "rejected":
                 return jsonify(ok=False, msg="Bot was rejected. Update it and resubmit.")
-            ok, msg, pid = botmanager.start(bot)
-            return jsonify(ok=ok, msg=msg, pid=pid) if ok else jsonify(ok=False, msg=msg)
+            ok, msg = _queue_start(bot, "start")
+            return (jsonify(ok=ok, msg=msg, pending=ok), 202 if ok else 409)
         if action == "stop":
+            if bot["status"] == "starting":
+                return jsonify(ok=False, msg="Bot setup is still running. Wait for it to finish, then stop it."), 409
             ok, msg = botmanager.stop(bot)
             return jsonify(ok=ok, msg=msg)
         if action == "restart":
-            ok, msg, pid = botmanager.restart(bot)
-            if not ok:
-                return jsonify(ok=False, msg=msg)
-            fresh = db.get_bot(bot_id, bot["user_id"])
-            return jsonify(ok=True, msg="Restarted.", pid=pid, restarts=fresh["restarts"])
+            ok, msg = _queue_start(bot, "restart")
+            return (jsonify(ok=ok, msg=msg, pending=ok), 202 if ok else 409)
         if action == "delete":
+            if bot["status"] == "starting":
+                return jsonify(ok=False, msg="Bot setup is still running. Wait for it to finish before deleting it."), 409
             ok, msg = botmanager.delete(bot)
             return jsonify(ok=ok, msg=msg)
         return jsonify(ok=False, msg="Unknown action."), 400
@@ -794,6 +883,7 @@ def status(bot_id: int):
     return jsonify(
         ok=True,
         status=bot["status"],
+        starting=(bot["status"] == "starting"),
         pid=bot["pid"],
         restarts=bot["restarts"],
         uptime=botmanager.format_uptime(botmanager.uptime_seconds(bot)),

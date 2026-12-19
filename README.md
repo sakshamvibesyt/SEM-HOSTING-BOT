@@ -295,3 +295,13 @@ Only use the editor, environment settings, and GitHub import for code you trust.
 The dashboard keeps the existing dark navy and cyan/blue visual theme and adds a responsive hosting overview, deployment search, and status filters. Telegram users can use `/manage` to open an inline deployment control menu for start/stop/restart, status and uptime, recent logs, and file listing. Ownership is checked for each deployment action. Existing commands and admin approval flow remain available.
 
 Before production use, test the upgrade on a staging Render service with a verified MongoDB backup. A syntax/template check is not a substitute for a live deployment test.
+
+
+## SEM HOSTING V3.2 operational notes
+
+- Panel logins use an absolute 20-minute session. The dashboard displays a live countdown; the server rejects expired sessions even if a browser timer is bypassed.
+- Bot starts and restarts are queued in background threads. Dependency installation no longer occupies the browser's start-button request; use the deployment logs to follow installation and startup errors.
+- Render is configured as a single web instance and a single Gunicorn worker because this version supervises child bot processes in the web process. Do not scale horizontally without moving process supervision into a dedicated worker/service.
+- Render Free instances can sleep and have ephemeral local filesystems. This deployment is not a durable 24/7 hosting guarantee; use persistent storage and an always-on plan for production data and uptime.
+- Python virtual environments isolate package dependencies, not operating-system privileges. Running arbitrary public uploads on the same host is not a secure multi-tenant sandbox. Production hosting needs per-deployment containers or equivalent OS-level isolation, resource limits, and restricted networking.
+- A start request returning “preparation started” means dependency setup is running, not that the uploaded bot is already online. Wait for the status badge/logs to report the final result.
