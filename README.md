@@ -57,7 +57,7 @@ All settings are environment variables (`.env` is read at startup).
 | `COOKIE_SECURE` | `0` | Set to `1` when served over HTTPS. |
 | `INHERIT_ENV` | `0` | `1` lets bots inherit the panel's environment instead of a clean one. |
 | `TELEGRAM_BOT_TOKEN` | empty | Optional Telegram control bot token from @BotFather. |
-| `MONGODB_URI` | empty | MongoDB Atlas connection string for `hosting_users` account mirror and GridFS file backups/snapshots. |
+| `MONGODB_URI` | empty | MongoDB Atlas connection string for the `hosting_users` account-hash mirror only. Project files are not stored in MongoDB. |
 | `MONGODB_DATABASE` | `gx_hosting` | MongoDB database used for backup storage and metrics. |
 | `BACKUP_INTERVAL_SECONDS` | `300` | Full hosting snapshot interval. |
 | `AUTO_RECOVER_BOTS` | `1` | Restart bots that were running before a service restart. |
@@ -211,7 +211,7 @@ instance, and do not add `--workers 2`, or half your requests will not see the
 bots the other half started. To scale for real, move supervision out of the web
 tier (systemd unit per bot, or a supervisor process with a shared control socket).
 
-The supplied Render blueprint currently targets Free and therefore has no Persistent Disk. MongoDB GridFS snapshots are used as a recovery layer for project files and logs. For production, move to an always-on paid instance and mount a Persistent Disk at `data/`. Threads are safe for SQLite because every write goes through a lock and WAL is enabled.
+The supplied Render blueprint currently targets Free and has no Persistent Disk. MongoDB stores account hashes only; it is not a project-file backup. For production, use an always-on paid instance and mount a Persistent Disk at `data/` or configure external object storage. Threads are safe for SQLite because every write goes through a lock and WAL is enabled.
 
 ---
 
@@ -269,14 +269,14 @@ For account security, the bot attempts to delete the password message after proc
 - Alert template variables: `{status_emoji}`, `{name}`, `{url}`, `{status}`, `{code}`, `{response_time}`, `{checked_at}`, `{error}`, `{uptime}`.
 - Private/local IP addresses and localhost URLs are rejected by the monitor.
 - The admin panel shows MongoDB database data/storage/index usage and connection health. MongoDB `dbStats` does not expose the Atlas plan quota; check the provider console for the actual cluster quota.
-- Admins can run `/savebots` in Telegram or use the admin button in the panel. This stores changed bot files incrementally in GridFS by SHA-256 and creates a verified database/log snapshot. Old file versions are retained so a prior version can be recovered; storage usage can therefore grow over time.
-- On boot, missing bot uploads can be restored from GridFS and bots that were running before a restart are started again when `AUTO_RECOVER_BOTS=1`.
+- Admins can run `/savebots` in Telegram or use the admin button in the panel. In this release it syncs account credential hashes to MongoDB only; it does not back up project files or logs.
+- On boot, GitHub-backed projects may be recloned from their saved public source URL and bots that were running before a restart are started again when `AUTO_RECOVER_BOTS=1`. ZIP-only projects require persistent storage or a separate backup solution.
 
 ### Always-on deployment notes
 
 The included blueprint is set to Render Free to match the currently stated account plan. Free instances can spin down and have no Persistent Disk, so this is suitable only for development/testing, not 24/7 public hosting. For production, select an always-on paid plan and mount a Persistent Disk at `data/`. Keep one instance and one Gunicorn worker because process supervision is local to that service. Auto-recovery helps after restarts, but no single service can guarantee zero downtime during deploys, host maintenance, or outages.
 
-Set `MONGODB_URI` and `MONGODB_DATABASE` in Render environment variables. MongoDB full snapshots are the recovery layer on Free; persistent disk plus MongoDB backups are recommended on paid hosting.
+Set `MONGODB_URI` and `MONGODB_DATABASE` in Render environment variables. MongoDB is an account-hash mirror only; use persistent disk or external object storage for project files.
 
 
 ## New deployment tools
@@ -299,7 +299,7 @@ Before production use, test the upgrade on a staging Render service with a verif
 
 ## 『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 V3.2 operational notes
 
-- Panel logins use an absolute 20-minute session. The dashboard displays a live countdown; the server rejects expired sessions even if a browser timer is bypassed.
+- Panel logins use a sliding 20-minute inactivity session. The dashboard displays a live countdown; the server rejects expired sessions even if a browser timer is bypassed.
 - Bot starts and restarts are queued in background threads. Dependency installation no longer occupies the browser's start-button request; use the deployment logs to follow installation and startup errors.
 - Render is configured as a single web instance and a single Gunicorn worker because this version supervises child bot processes in the web process. Do not scale horizontally without moving process supervision into a dedicated worker/service.
 - Render Free instances can sleep and have ephemeral local filesystems. This deployment is not a durable 24/7 hosting guarantee; use persistent storage and an always-on plan for production data and uptime.
@@ -316,3 +316,8 @@ Before production use, test the upgrade on a staging Render service with a verif
 - The existing My Files page already supports deleting individual project files; entry-point files are protected from deletion.
 - Important Render limitation: a Free Web Service sleeps after inactivity and has ephemeral filesystem storage. Code cannot reliably disable this. A paid always-on service and persistent disk are required for dependable continuous uptime and for SQLite bot metadata to survive redeploys.
 - Current bot execution engine still launches Python entry points only. PHP, Node.js and Go runtime support is not included in this update.
+
+
+## Session and recovery notes
+
+The panel session expires after 20 minutes of inactivity. MongoDB is an optional account-hash mirror and cannot prevent the web app from starting if Atlas authentication fails. Project files are not stored in MongoDB/GridFS. For durable project files on Render, configure persistent storage or use the GitHub source recovery flow.

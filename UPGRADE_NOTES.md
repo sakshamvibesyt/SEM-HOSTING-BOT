@@ -1,3 +1,5 @@
+> **Current release note:** This file contains historical notes from earlier iterations. The December 2026 build disables GridFS/full project snapshots and keeps MongoDB account-hash-only. For the accurate current feature list and limitations, read `RELEASE_STATUS.md`. The web session timeout defaults to 20 minutes.
+
 # SEM Hosting Bot upgrade notes
 
 ## What changed
@@ -93,3 +95,23 @@
 - Improved dashboard API response handling so HTML/error responses and expired sessions are explained instead of being reported as a generic network error.
 - Updated login/register visuals, password visibility controls, password strength feedback, and confirmation validation.
 - Moved Telegram bot start/restart operations to worker threads so dependency installation does not block the Telegram update event loop.
+
+
+## December 2026 stability patch
+
+- Web login sessions now use a **60-minute inactivity timeout** (each authenticated request refreshes the window); the secure permanent-cookie lifetime is also 60 minutes.
+- MongoDB restore is optional at startup. Invalid Atlas credentials or a temporary MongoDB outage are logged and no longer crash Gunicorn during `import app`.
+- MongoDB remains account-hash-only; GridFS/full project snapshots are disabled. User passwords are stored as Werkzeug password hashes.
+- Gunicorn request timeout is 120 seconds.
+- GitHub project recovery remains source-repository based and sequential with a 30-second gap between restores.
+
+Important deployment limits:
+- A public GitHub repository is required by the current GitHub deploy/recovery flow. Private repositories need a GitHub token integration, which is not included in this build.
+- The current process runner is Python-focused. PHP/Go/JavaScript/Java require language-specific build/runtime orchestration and matching system runtimes; this patch does not claim those runtimes are implemented.
+- Render Free services can sleep when idle and do not provide durable local storage. For continuously running hosted bots and durable uploaded ZIP projects, use an always-on plan plus a persistent disk or external object storage. GitHub-backed projects can be recloned, but secrets in `.env` are not committed to GitHub and must be configured again.
+
+
+## Final package correction
+- Session timeout default and Render blueprint set to 20 minutes, as requested.
+- `/savebots` now reports account-hash synchronization accurately and no longer claims to save project files to MongoDB.
+- See `RELEASE_STATUS.md` for an explicit included/pending feature audit.

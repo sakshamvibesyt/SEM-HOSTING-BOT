@@ -461,8 +461,8 @@ async def savebots_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     msg = await update.effective_message.reply_text("📦 Scanning hosting data and creating a verified MongoDB backup…")
     try:
-        ok = backup.create_full_snapshot()
-        await msg.edit_text("✅ Full backup verified in MongoDB. Accounts, bot files, logs and metadata are included." if ok else "❌ Backup could not be created. Check server logs and MongoDB configuration.")
+        ok = backup.sync_accounts_to_mongo()
+        await msg.edit_text("✅ Account credential hashes synced to MongoDB. Project files/logs are NOT stored in MongoDB; use GitHub source recovery and persistent storage." if ok else "❌ Account sync failed or MongoDB is not configured. Check server logs.")
     except Exception as exc:
         log.exception("/savebots command failed")
         await msg.edit_text("❌ Backup failed: " + str(exc)[:300])

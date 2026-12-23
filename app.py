@@ -56,10 +56,20 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DATA_DIR = os.path.join(BASE_DIR, os.environ.get("DATA_DIR", "data"))
 os.makedirs(DATA_DIR, exist_ok=True)
-# Restore the MongoDB snapshot before SQLite schema initialization on a fresh
-# deployment. Existing local data is never overwritten by an older snapshot.
-backup.restore_if_needed(DATA_DIR)
-backup.restore_assets_if_missing(DATA_DIR)
+# MongoDB is an optional account-hash mirror, never a boot dependency.
+# Authentication/network failures must not prevent the panel from starting.
+try:
+    backup.restore_if_needed(DATA_DIR)
+except Exception:
+    import logging
+    logging.getLogger("drama.startup").exception(
+        "MongoDB account restore unavailable; continuing with local database"
+    )
+try:
+    backup.restore_assets_if_missing(DATA_DIR)
+except Exception:
+    import logging
+    logging.getLogger("drama.startup").exception("Optional asset restore failed")
 
 
 def _stable_secret_key() -> str:
@@ -88,7 +98,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0") == "1",
-    PERMANENT_SESSION_LIFETIME=timedelta(minutes=20),
+    PERMANENT_SESSION_LIFETIME=timedelta(minutes=max(5, int(os.environ.get("SESSION_TIMEOUT_MINUTES", "20")))),
     MAX_CONTENT_LENGTH=int(os.environ.get("MAX_UPLOAD_MB", "20")) * 1024 * 1024,
 )
 
@@ -99,7 +109,7 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 # background thread and let the dashboard poll /status/<id>.
 _START_JOBS: set[int] = set()
 _START_JOBS_LOCK = threading.RLock()
-SESSION_SECONDS = 20 * 60
+SESSION_SECONDS = max(5, int(os.environ.get("SESSION_TIMEOUT_MINUTES", "20"))) * 60
 
 db.init(os.path.join(DATA_DIR, "panel.db"))
 db.init_telegram_tables()
@@ -178,11 +188,14 @@ def current_user() -> Any | None:
     uid = session.get("uid")
     if not uid:
         return None
-    # Absolute expiry: activity does not extend the 20-minute login window.
+    # Sliding inactivity timeout: each authenticated request refreshes the
+    # Sliding 20-minute inactivity window. Authenticated requests refresh it.
     expires_at = session.get("expires_at")
     if not expires_at or time.time() >= float(expires_at):
         session.clear()
         return None
+    session["expires_at"] = int(time.time()) + SESSION_SECONDS
+    session.permanent = True
     user = db.get_user(int(uid))
     if user is None or user["is_banned"]:
         session.clear()
@@ -1040,10 +1053,10 @@ def savebots_route():
     if not db.is_owner_account(int(user["id"])):
         abort(403)
     try:
-        result = backup.create_full_snapshot()
+        result = backup.sync_accounts_to_mongo()
         if not result:
-            raise RuntimeError("MongoDB backup is not configured or no bot data is available.")
-        flash("Verified full hosting backup saved to MongoDB.", "success")
+            raise RuntimeError("MongoDB account sync failed or is not configured.")
+        flash("Account credential hashes synced to MongoDB. Project files are NOT backed up there; use GitHub source recovery and persistent storage.", "success")
     except Exception as exc:
         app.logger.exception("/savebots failed")
         flash("Backup failed: " + str(exc)[:220], "error")

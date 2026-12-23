@@ -1,4 +1,5 @@
-# Render blueprint for GX Bot Hosting.
+# Render blueprint for DRAMA HOSTING.
+# Free web services can sleep when idle; use an always-on paid instance for persistent hosting.
 #
 # IMPORTANT: this app keeps its running-process table in memory and spawns
 # child processes with subprocess.Popen, so it MUST run as a single process.
@@ -13,7 +14,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 60
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
     healthCheckPath: /ping
     numInstances: 1
     envVars:
@@ -47,6 +48,8 @@ services:
         value: "8"
       - key: COOKIE_SECURE
         value: "1"
+      - key: SESSION_TIMEOUT_MINUTES
+        value: "20"
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: MONGODB_URI
