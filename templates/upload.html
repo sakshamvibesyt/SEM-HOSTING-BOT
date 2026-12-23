@@ -53,6 +53,11 @@
                             </button>
                         </div>
 
+                        <div class="form-group" style="margin-top:16px;">
+                            <label class="form-label">GitHub backup repository (optional)</label>
+                            <input class="form-input" name="github_backup_url" type="url" placeholder="https://github.com/username/repository">
+                            <small style="color:var(--text-secondary);">Saved with this deployment for future recovery. Use a public repository.</small>
+                        </div>
                         <button type="submit" class="btn btn-primary w-full" style="margin-top: 20px;" id="submitBtn" disabled>
                             <i class="fas fa-rocket"></i> Upload &amp; Deploy
                         </button>
