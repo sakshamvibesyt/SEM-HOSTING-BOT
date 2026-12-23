@@ -118,8 +118,43 @@ botmanager.configure(
 # supervised, so clear those rows before the dashboard can show them as running.
 _recover_bot_ids = botmanager.reconcile_on_boot()
 botmanager.start_monitor()
+
+
+def _restore_github_projects_then_recover(bot_ids):
+    """Restore missing project folders one repository at a time, with a 30s gap."""
+    import time as _time
+    pending = []
+    for bot_id in bot_ids:
+        bot = db.get_bot(int(bot_id))
+        if not bot:
+            continue
+        root = botmanager.bot_root(bot)
+        repo_url = (bot["github_backup_url"] or "").strip() if "github_backup_url" in bot.keys() else ""
+        if os.path.isdir(root) and any(os.scandir(root)):
+            continue
+        if repo_url and re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/?", repo_url):
+            pending.append((bot, repo_url.rstrip("/")))
+    for index, (bot, repo_url) in enumerate(pending):
+        root = botmanager.bot_root(bot)
+        try:
+            os.makedirs(os.path.dirname(root), exist_ok=True)
+            result = subprocess.run(["git", "clone", "--depth", "1", "--", repo_url, root], capture_output=True, text=True, timeout=240)
+            if result.returncode:
+                raise RuntimeError((result.stderr or result.stdout or "git clone failed")[-500:])
+            shutil.rmtree(os.path.join(root, ".git"), ignore_errors=True)
+            with open(os.path.join(root, ".source_repo"), "w", encoding="utf-8") as f:
+                f.write(repo_url + "\n")
+            app.logger.info("Restored project %s from its saved GitHub source", bot["id"])
+        except Exception:
+            app.logger.exception("GitHub recovery failed for project %s", bot["id"])
+            db.set_bot_status(int(bot["id"]), "failed")
+        if index < len(pending) - 1:
+            _time.sleep(30)
+    if os.environ.get("AUTO_RECOVER_BOTS", "1") == "1":
+        botmanager.start_recovery(bot_ids)
+
 if os.environ.get("AUTO_RECOVER_BOTS", "1") == "1":
-    botmanager.start_recovery(_recover_bot_ids)
+    threading.Thread(target=_restore_github_projects_then_recover, args=(_recover_bot_ids,), name="github-restore-queue", daemon=True).start()
 backup.start(DATA_DIR)
 uptime_monitor.start()
 atexit.register(backup.stop)
@@ -257,7 +292,7 @@ def inject_globals() -> dict[str, Any]:
         "current_user": user,
         "avatar_letter": (user["username"][0].upper() if user else "?"),
         "is_admin": admin_unlocked() if user else False,
-        "panel_name": os.environ.get("PANEL_NAME", "SEM HOSTING"),
+        "panel_name": os.environ.get("PANEL_NAME", "『 𝐃𝐑Λ𝐌Λ 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆"),
         "panel_tagline": os.environ.get("PANEL_TAGLINE", "PREMIUM BOT HOSTING"),
         "support_url": os.environ.get("SUPPORT_URL", "https://t.me/+XinwhTorHMQ5MjJh"),
         "updates_url": os.environ.get("UPDATES_URL", "https://t.me/DramaxAbout"),
@@ -440,6 +475,10 @@ def upload():
         return redirect(url_for("dashboard"))
     if request.method == "POST":
         file = request.files.get("file")
+        backup_repo_url = (request.form.get("github_backup_url") or "").strip()
+        if backup_repo_url and not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}(?:\.git)?/?", backup_repo_url):
+            flash("GitHub backup must be a public repository URL.", "error")
+            return redirect(url_for("upload"))
         if file is None or not file.filename:
             flash("No file selected.", "error")
             return redirect(url_for("upload"))
@@ -474,6 +513,10 @@ def upload():
             return redirect(url_for("upload"))
 
         bot_id = db.create_bot(user["id"], final_name, uid, dir_name)
+        if backup_repo_url:
+            db.set_bot_github_backup(bot_id, int(user["id"]), backup_repo_url.removesuffix(".git").rstrip("/"))
+            with open(os.path.join(botmanager.bot_root(db.get_bot(bot_id, user["id"])), ".source_repo"), "w", encoding="utf-8") as handle:
+                handle.write(backup_repo_url.removesuffix(".git").rstrip("/") + "\n")
         bot = db.get_bot(bot_id, user["id"])
         if not db.is_owner_account(int(user["id"])):
             try:
@@ -750,6 +793,7 @@ def deploy_github():
             if not allowed:
                 raise ValueError(reason)
             bot_id = db.create_bot(user["id"], name, uid, dir_name)
+            db.set_bot_github_backup(bot_id, int(user["id"]), f"https://github.com/{owner}/{repo}")
             bot = db.get_bot(bot_id, user["id"])
             if not db.is_owner_account(int(user["id"])):
                 try:

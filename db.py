@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS bots (
     created_at   TEXT    NOT NULL,
     started_at   TEXT,
     stopped_at   TEXT,
+    github_backup_url TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
 
@@ -118,6 +119,10 @@ def init(db_path: str) -> None:
     os.makedirs(parent, exist_ok=True)
     with _connect() as con:
         con.executescript(SCHEMA)
+        # Backward-compatible schema migration for existing installations.
+        columns = {row[1] for row in con.execute("PRAGMA table_info(bots)")}
+        if "github_backup_url" not in columns:
+            con.execute("ALTER TABLE bots ADD COLUMN github_backup_url TEXT NOT NULL DEFAULT ''")
 
 
 def _connect() -> sqlite3.Connection:
@@ -248,6 +253,10 @@ def create_bot(user_id: int, name: str, uid: str, dir_name: str) -> int:
         "VALUES (?, ?, ?, ?, '', 'pending', ?)",
         (user_id, name, uid, dir_name, utc_now()),
     )
+
+
+def set_bot_github_backup(bot_id: int, user_id: int, repo_url: str) -> None:
+    _write("UPDATE bots SET github_backup_url = ? WHERE id = ? AND user_id = ?", (repo_url, bot_id, user_id))
 
 
 def get_bot(bot_id: int, user_id: int | None = None) -> sqlite3.Row | None:

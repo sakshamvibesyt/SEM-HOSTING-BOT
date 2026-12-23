@@ -9,7 +9,7 @@
 
 services:
   - type: web
-    name: gx-bot-hosting
+    name: drama-hosting
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
@@ -55,8 +55,10 @@ services:
         value: gx_hosting
       - key: BACKUP_INTERVAL_SECONDS
         value: "300"
+      - key: PANEL_NAME
+        value: "『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆"
       - key: PANEL_URL
-        value: "https://sem-hosting-bot.onrender.com/"
+        value: "https://drama-x-god-hosting.onrender.com/"
       - key: WELCOME_VIDEO_URL
         sync: false
       - key: OWNER_USERNAME

@@ -1,4 +1,4 @@
-# SEM Hosting Pro
+# 『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆
 
 A Flask panel for uploading and running Python chat bots, built to match the
 layout and behaviour of `gxserverx.onrender.com`: same routes, same JSON
@@ -229,7 +229,7 @@ The supplied Render blueprint currently targets Free and therefore has no Persis
   observed end-to-end.
 
 
-## SEM Hosting Pro additions
+## 『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 additions
 
 - Normal accounts require manually approved premium access and are limited to one bot; admin-role accounts bypass the quota. Bootstrap the real owner with `flask --app app create-admin` using the reserved `OWNER_USERNAME`; public registration cannot claim that username. An existing account can be promoted from the admin panel after the trusted admin gate is unlocked. Premium expiry suspends running bots without deleting their project files.
 - Users can submit premium requests from `/premium`; admins review them in the admin panel.
@@ -251,7 +251,7 @@ The Telegram bot runs in the same web-service process. Use one Gunicorn worker. 
 Set these environment variables on Render:
 
 - `TELEGRAM_BOT_TOKEN` — Telegram bot token from BotFather.
-- `PANEL_URL` — `https://sem-hosting-bot.onrender.com/`
+- `PANEL_URL` — `https://drama-x-god-hosting.onrender.com/`
 - `WELCOME_VIDEO_URL` — direct URL to the welcome video (optional).
 - `UPDATES_URL` — Telegram updates channel URL (optional).
 - `SUPPORT_URL` — Telegram support group URL (optional).
@@ -297,7 +297,7 @@ The dashboard keeps the existing dark navy and cyan/blue visual theme and adds a
 Before production use, test the upgrade on a staging Render service with a verified MongoDB backup. A syntax/template check is not a substitute for a live deployment test.
 
 
-## SEM HOSTING V3.2 operational notes
+## 『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 V3.2 operational notes
 
 - Panel logins use an absolute 20-minute session. The dashboard displays a live countdown; the server rejects expired sessions even if a browser timer is bypassed.
 - Bot starts and restarts are queued in background threads. Dependency installation no longer occupies the browser's start-button request; use the deployment logs to follow installation and startup errors.
@@ -305,3 +305,14 @@ Before production use, test the upgrade on a staging Render service with a verif
 - Render Free instances can sleep and have ephemeral local filesystems. This deployment is not a durable 24/7 hosting guarantee; use persistent storage and an always-on plan for production data and uptime.
 - Python virtual environments isolate package dependencies, not operating-system privileges. Running arbitrary public uploads on the same host is not a secure multi-tenant sandbox. Production hosting needs per-deployment containers or equivalent OS-level isolation, resource limits, and restricted networking.
 - A start request returning “preparation started” means dependency setup is running, not that the uploaded bot is already online. Wait for the status badge/logs to report the final result.
+
+
+## Account-only MongoDB and GitHub recovery update
+
+- MongoDB now stores only account metadata and Werkzeug password hashes in `hosting_users`; it no longer receives GridFS archives or bot source files.
+- Existing GridFS backup collections are not automatically deleted. Review and remove legacy `hosting_backups.files` / `hosting_backups.chunks` data manually in Atlas only after confirming you no longer need those backups.
+- GitHub repository deploys save their public repository URL on the bot record. ZIP uploads can also specify an optional public GitHub recovery repository URL.
+- On worker restart, missing bot folders with saved GitHub URLs are cloned sequentially, with a 30-second pause between projects.
+- The existing My Files page already supports deleting individual project files; entry-point files are protected from deletion.
+- Important Render limitation: a Free Web Service sleeps after inactivity and has ephemeral filesystem storage. Code cannot reliably disable this. A paid always-on service and persistent disk are required for dependable continuous uptime and for SQLite bot metadata to survive redeploys.
+- Current bot execution engine still launches Python entry points only. PHP, Node.js and Go runtime support is not included in this update.

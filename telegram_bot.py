@@ -24,7 +24,7 @@ _APP = None
 _BOT_APPLICATION = None
 _BOT_LOOP = None
 _MAX_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "20")) * 1024 * 1024
-PANEL_URL = os.environ.get("PANEL_URL", "https://sem-hosting-bot.onrender.com/").strip()
+PANEL_URL = os.environ.get("PANEL_URL", "https://drama-x-god-hosting.onrender.com/").strip()
 WELCOME_VIDEO_URL = os.environ.get("WELCOME_VIDEO_URL", "").strip()
 UPDATES_URL = os.environ.get("UPDATES_URL", "").strip()
 SUPPORT_URL = os.environ.get("SUPPORT_URL", "").strip()
@@ -79,7 +79,7 @@ def _full_welcome(first: str) -> str:
     safe_first = (first or "there").replace("\n", " ")[:48]
     return (
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "        ◈  SEM HOSTING  ◈\n"
+        "        ◈  『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆  ◈\n"
         "     HOSTING CONTROL\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         f"Welcome, {safe_first}.\n"
@@ -97,7 +97,7 @@ def _full_welcome(first: str) -> str:
 def _compact_welcome(first: str) -> str:
     safe_first = (first or "there").replace("\n", " ")[:48]
     return (
-        "◈  SEM HOSTING  ·  HOSTING\n"
+        "◈  『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆  ·  HOSTING\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"Welcome, {safe_first}.\n"
         "Deploy  ·  Manage  ·  Monitor\n"
@@ -149,7 +149,7 @@ async def _send_welcome(update: Update, context: ContextTypes.DEFAULT_TYPE):
     first = user.first_name if user and user.first_name else "there"
     caption = (
         f"💗 Hey {first}!\n\n"
-        "Welcome to *SEM HOSTING Hosting* ✨\n"
+        "Welcome to *『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 Hosting* ✨\n"
         "Your personal bot hosting assistant is ready!\n\n"
         "🚀 Upload and manage your Python bots\n"
         "📂 Access your bot files\n"
@@ -177,7 +177,7 @@ async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if _linked(update):
         await update.effective_message.reply_text(
-            "◈  SEM HOSTING CONTROL CENTER\nChoose a service to manage.",
+            "◈  『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 CONTROL CENTER\nChoose a service to manage.",
             reply_markup=_user_keyboard(),
         )
     else:
@@ -186,7 +186,7 @@ async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
-        "◈  SEM HOSTING · QUICK GUIDE\n"
+        "◈  『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 · QUICK GUIDE\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "ACCOUNT\n"
         "/start — Welcome and login\n"
@@ -728,8 +728,8 @@ async def auth_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.link_telegram_account(user["id"], update.effective_chat.id)
         await update.effective_chat.send_message(
             f"🎉 *{ 'Account Created' if mode == 'signup' else 'Login Successful' }!*\n\n"
-            f"Welcome to SEM HOSTING, *{username}* 💗\n\n"
-            "Your Telegram account is now connected with your SEM HOSTING account.\n"
+            f"Welcome to 『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆, *{username}* 💗\n\n"
+            "Your Telegram account is now connected with your 『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 account.\n"
             "You can now upload and manage your bots from here. 🚀",
             parse_mode="Markdown",
             reply_markup=_user_keyboard(),
@@ -1031,7 +1031,7 @@ async def support_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     support = os.environ.get("SUPPORT_URL", "https://t.me/+XinwhTorHMQ5MjJh")
     updates = os.environ.get("UPDATES_URL", "https://t.me/DramaxAbout")
     await update.effective_message.reply_text(
-        "🛟 SEM Hosting Support\nSupport group: " + support + "\nUpdates: " + updates
+        "🛟 『 𝐃𝐑Λ𝐌Λ 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 Support\nSupport group: " + support + "\nUpdates: " + updates
     )
 
 
@@ -1121,7 +1121,7 @@ def notify_admins(message: str) -> None:
             try:
                 await _BOT_APPLICATION.bot.send_message(
                     chat_id=chat_id,
-                    text="◈  SEM HOSTING ADMIN ALERT\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
+                    text="◈  『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 ADMIN ALERT\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
                     disable_web_page_preview=True,
                 )
             except Exception:
@@ -1142,7 +1142,7 @@ def notify_user(user_id: int, message: str) -> None:
             try:
                 await _BOT_APPLICATION.bot.send_message(
                     chat_id=chat_id,
-                    text="◈  SEM HOSTING NOTIFICATION\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
+                    text="◈  『 𝐃𝐑Λ𝐌𝐀 』 𝐇𝐎𝐒𝐓𝐈𝐍𝐆 NOTIFICATION\n━━━━━━━━━━━━━━━━━━━━\n" + str(message)[:3500],
                     disable_web_page_preview=True,
                 )
             except Exception:
